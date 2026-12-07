@@ -6,8 +6,6 @@ android/build/
 android/dist/
 .tools/
 .workbuddy/
-deploy/fnos/app/images/*.tar
-deploy/fnos/*.fpk
 *.log
 .DS_Store
 .env

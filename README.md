@@ -68,12 +68,12 @@
 - 消息提醒：任务截止、每日打卡、每日汇总、番茄结束，以及 Bark / ntfy / Server酱 / 企业微信 / 钉钉 / 飞书 / 自定义 Webhook 推送
 - JSON 全量导出 / 导入（备份格式 v2，包含任务类型与每日打卡记录；旧版备份可直接导入）
 - 一键恢复初始示例数据
-- 数据持久化到 Docker 卷
-- 可选登录 / 退出登录：设置 `FOCUSBOX_USERNAME` / `FOCUSBOX_PASSWORD` 后启用；浏览器登录页只需用户名和密码，退出登录后可更换账号；飞牛安装包会在安装向导中自动配置
+- 数据持久化到本机 SQLite 文件
+- 可选登录 / 退出登录：设置 `FOCUSBOX_USERNAME` / `FOCUSBOX_PASSWORD` 后启用；浏览器登录页只需用户名和密码，退出登录后可更换账号
 
 ## 安卓客户端
 
-`release/focusbox-android-1.2.1.apk` 是 Android 7.0+ 的**完全离线**客户端。安装后直接使用，不需要服务器地址、不需要登录，也不会与其他设备同步；任务、番茄钟、随记、统计、提醒与设置都可用，数据只保存在这台手机上。随记归档日历、完成任务自动随记与 23:00 随记提醒均在本地生效。换机前请在「设置」页导出备份，再用系统文件选择器导入。
+`release/focusbox-android-1.2.2.apk` 是 Android 7.0+ 的**完全离线**客户端。安装后直接使用，不需要服务器地址、不需要登录，也不会与其他设备同步；任务、番茄钟、随记、统计、提醒与设置都可用，数据只保存在这台手机上。随记归档日历、完成任务自动随记与 23:00 随记提醒均在本地生效。换机前请在「设置」页导出备份，再用系统文件选择器导入。
 
 构建方式与使用说明见 [`android/README.md`](android/README.md)。
 
@@ -85,86 +85,9 @@
 | Web 框架 | Express 4 |
 | 数据库 | Node.js 内置 `node:sqlite`（SQLite） |
 | 前端 | 原生 ES Modules + 手写 CSS，无构建步骤、无 CDN |
-| 部署 | Docker / Docker Compose |
+| 运行 | 本地 Node.js（`npm start`） |
 
 ## 快速开始
-
-### 方式一：Docker Compose（推荐）
-
-```bash
-docker compose up -d --build
-```
-
-打开 <http://localhost:3000>。
-
-停止服务：
-
-```bash
-docker compose down
-```
-
-数据保存在命名卷 `focusbox-data` 中，`docker compose down` 不会删除数据。若需连同数据一起删除：
-
-```bash
-docker compose down -v
-```
-
-### 方式二：直接使用 Docker 命令
-
-```bash
-docker build -t focusbox:1.0.9 .
-docker run -d \
-  --name focusbox \
-  -p 3000:3000 \
-  -v focusbox-data:/data \
-  --restart unless-stopped \
-  focusbox:1.0.9
-```
-
-### 方式三：使用已导出的镜像文件
-
-如果当前目录的 `release/` 下已有 CI 导出的镜像 tar（例如 `focusbox-1.0.9-amd64.tar`）：
-
-```bash
-docker load -i release/focusbox-1.0.9-amd64.tar
-docker run -d \
-  --name focusbox \
-  -p 3000:3000 \
-  -v focusbox-data:/data \
-  --restart unless-stopped \
-  focusbox:1.0.9
-```
-
-如需启用登录：
-
-```bash
-docker run -d \
-  --name focusbox \
-  -p 3000:3000 \
-  -v focusbox-data:/data \
-  --restart unless-stopped \
-  -e FOCUSBOX_USERNAME=admin \
-  -e FOCUSBOX_PASSWORD=你的密码 \
-  focusbox:1.0.9
-```
-
-### 方式四：飞牛 fnOS（.fpk 安装包）
-
-GitHub Actions 会构建多架构镜像并推送到 GHCR，同时产出轻量安装包 `focusbox-fnos-<版本>.fpk`。fpk 只包含生命周期脚本、向导和图标，不内置镜像；安装时会从 `ghcr.io/nickkk333/focusbox:<版本>` 拉取对应架构的镜像，因此安装包体积很小，但 NAS 需要能访问 `ghcr.io`。
-
-在飞牛应用中心 → 手动安装，选择 fpk。安装向导会要求填写：
-
-- 用户名（默认 `admin`）
-- 密码
-- Web 访问端口（默认 `8083`）
-
-数据目录固定为 `/vol1/@appshare/focusbox`，安装时无需选择。安装完成后可从飞牛桌面图标打开，或访问 `http://飞牛IP:8083`。
-
-> 安装包会创建名为 `focusbox` 的 Docker 容器，并通过安装向导填写的用户名、密码启用登录页。若需要公网访问，请在前面再加一层 HTTPS 反向代理。
->
-> 首次发布后，请到 GitHub 仓库的 Packages 页面确认 `focusbox` 包可见性为 **Public**；否则 fnOS 无法匿名拉取镜像。工作流会尝试自动设置，若失败请手动修改。
-
-### 方式五：本地开发运行
 
 要求 Node.js **24 或更高版本**（使用内置 `node:sqlite`）。
 
@@ -181,16 +104,15 @@ npm run dev
 
 默认地址：<http://localhost:3000>。本地数据写入项目下的 `data/focusbox.db`。
 
-## GitHub Actions 构建与发布
+## 安卓 APK 构建
 
-工作流位于 `.github/workflows/release.yml`。推送到 `main`、推送 `v1.2.3` 形式的 tag，或在 Actions 页面手动触发 `Build and Release`，都会构建多架构镜像并推送到 GHCR，同时上传以下产物：
+本项目只发布 Android APK，不再提供 Docker 镜像与 fnOS fpk。APK 的构建、签名与安装说明见 [`android/README.md`](android/README.md)：
 
-- `focusbox-<版本>-amd64.tar`：amd64 Docker 镜像
-- `focusbox-<版本>-arm64.tar`：arm64 Docker 镜像
-- `focusbox-fnos-<版本>.fpk`：飞牛 fnOS 轻量安装包（安装时从 GHCR 拉取镜像）
-- `focusbox-fnos-<版本>.fpk.sha256`：安装包校验和
+```powershell
+powershell -ExecutionPolicy Bypass -File android\build.ps1
+```
 
-镜像地址为 `ghcr.io/nickkk333/focusbox:<版本>` 和 `ghcr.io/nickkk333/focusbox:latest`。tag 推送会自动创建 GitHub Release；手动触发时可勾选 `publish` 创建 Release。工作流还会启动 amd64 镜像做健康检查、数据目录权限与登录/登出冒烟测试。
+产物位于 `release/focusbox-android-<版本>.apk`。
 
 ## 配置项
 
@@ -198,42 +120,18 @@ npm run dev
 | --- | --- | --- |
 | `PORT` | `3000` | HTTP 监听端口 |
 | `HOST` | `0.0.0.0` | HTTP 监听地址 |
-| `DATA_DIR` | 项目下 `data/` | 数据目录；Docker 镜像默认为 `/data` |
+| `DATA_DIR` | 项目下 `data/` | 数据目录 |
 | `DB_FILE` | `$DATA_DIR/focusbox.db` | 可单独指定 SQLite 文件路径 |
 | `FOCUSBOX_USERNAME` | 空 | 可选。设置后与密码一起启用登录页与退出登录 |
 | `FOCUSBOX_PASSWORD` | 空 | 可选。设置后与用户名一起启用登录页与退出登录 |
-| `FOCUSBOX_FRAME_ANCESTORS` | `'self'` | 允许嵌入页面的来源；飞牛安装包会设为 `'self' http: https:` |
-| `FOCUSBOX_DATA_DIR` | `/vol1/@appshare/focusbox` | 仅飞牛安装包使用，覆盖宿主机数据目录 |
-| `FOCUSBOX_IMAGE_REPO` | `ghcr.io/nickkk333/focusbox` | 仅飞牛安装包使用，覆盖镜像仓库 |
-| `FOCUSBOX_IMAGE` | 空 | 仅飞牛安装包使用，直接指定完整镜像名（优先级最高） |
-| `TZ` | 系统时区 | 容器时区，例如 `Asia/Shanghai` |
-
-Compose 中修改端口示例：
-
-```yaml
-ports:
-  - "8080:3000"
-```
+| `FOCUSBOX_FRAME_ANCESTORS` | `'self'` | 允许嵌入页面的来源 |
+| `TZ` | 系统时区 | 进程时区，例如 `Asia/Shanghai` |
 
 ## 数据持久化与备份
 
-### Docker 命名卷
+### 本机数据
 
-镜像将数据目录声明为 `/data`。使用命名卷时，数据库文件位于卷内的 `focusbox.db`。容器重建或升级不会影响数据。
-
-### 绑定挂载到宿主机
-
-```yaml
-volumes:
-  - ./data:/data
-```
-
-Linux 下如果遇到权限问题，可先让容器用户（UID 1000）拥有目录：
-
-```bash
-mkdir -p ./data
-sudo chown -R 1000:1000 ./data
-```
+服务端默认把数据写入项目下的 `data/focusbox.db`；Android APK 则把数据保存在本机 WebView 的 `localStorage` 中。两者都不会上传到任何服务器。
 
 ### 应用内备份
 
@@ -249,20 +147,11 @@ sudo chown -R 1000:1000 ./data
 
 ```text
 .
-├── .github/
-│   └── workflows/
-│       └── release.yml       # 构建并推送镜像、打包 fnOS fpk 并发布
-├── deploy/
-│   └── fnos/                 # 飞牛 fnOS 应用包源
-│       ├── manifest
-│       ├── cmd/              # 安装、启停、升级生命周期脚本
-│       ├── config/           # 权限与资源声明
-│       ├── wizard/           # 安装向导（用户名、密码、端口）
-│       ├── app/ui/           # 桌面入口与图标
-│       └── build.sh          # 本地 / CI 打包脚本
-├── Dockerfile
-├── docker-entrypoint.sh       # 修正 /data 权限后降权运行
-├── docker-compose.yml
+├── android/                  # 离线 APK 工程与构建脚本
+│   ├── AndroidManifest.xml
+│   ├── build.ps1             # 构建、打包与签名脚本
+│   ├── assets/bridge/        # 内置离线数据层与原生桥接
+│   └── keystore/             # 签名密钥
 ├── LICENSE
 ├── README.md
 ├── package.json
@@ -344,21 +233,21 @@ sudo chown -R 1000:1000 ./data
 
 ## 设计说明
 
-- **单用户、默认无登录**：这是面向个人自托管的工具，默认不包含账号体系。设置 `FOCUSBOX_USERNAME` 与 `FOCUSBOX_PASSWORD` 后会启用登录（飞牛安装包会自动设置）：浏览器登录页只需填写用户名和密码，退出登录后回到登录页即可更换账号。登录使用服务端会话（HttpOnly Cookie，30 天有效），登出会立即撤销会话；同时保留 HTTP Basic 校验以兼容旧版客户端与自动化脚本。请勿把未加保护的服务直接暴露到公网；如需远程访问，建议再放在带 HTTPS 的反向代理（如 Nginx、Caddy、Authelia）之后。
+- **单用户、默认无登录**：这是面向个人自托管的工具，默认不包含账号体系。设置 `FOCUSBOX_USERNAME` 与 `FOCUSBOX_PASSWORD` 后会启用登录：浏览器登录页只需填写用户名和密码，退出登录后回到登录页即可更换账号。登录使用服务端会话（HttpOnly Cookie，30 天有效），登出会立即撤销会话；同时保留 HTTP Basic 校验以兼容旧版客户端与自动化脚本。请勿把未加保护的服务直接暴露到公网；如需远程访问，建议再放在带 HTTPS 的反向代理（如 Nginx、Caddy、Authelia）之后。
 - **计时在浏览器端运行**：刷新页面后通过 `localStorage` 恢复；关闭所有页面后计时不会在后台继续。专注完成后由浏览器向服务端写入记录。
 - **服务端提醒**：`reminders.js` 每 20 秒检查一次，按「设置 → 消息提醒」中的时区判断是否到达提醒时间；同一提醒通过 `dedupe_key` 去重，应用内最多保留最近 500 条。
 - **番茄结束提醒**：浏览器启动计时后把结束时间同步到服务端，暂停、重置或切换模式会取消；页面关闭时服务端仍会在结束时间推送。
-- **飞牛系统通知**：fnOS 暂未开放第三方应用写入系统通知中心。FocusBox 的提醒保存在应用内铃铛中，并通过 Bark、ntfy、Server酱、企业微信、钉钉、飞书或自定义 Webhook 推送到手机。
+- **应用内通知与外部推送**：提醒保存在应用内铃铛中，并可通过 Bark、ntfy、Server酱、企业微信、钉钉、飞书或自定义 Webhook 推送到手机。
 - **时区**：统计接口接收浏览器传入的 `tzOffset`，按本地日期聚合数据，避免跨时区导致「今天」错位；服务端提醒使用设置中的 `reminderTimezone`，默认 `Asia/Shanghai`。
-- **静态资源缓存**：服务端对静态文件使用 `no-cache` + ETag 协商缓存，升级镜像后刷新页面即可拿到新版本。
+- **静态资源缓存**：服务端对静态文件使用 `no-cache` + ETag 协商缓存，重新启动服务后刷新页面即可拿到新版本。
 
 ## 常见问题
 
 **Q：页面一直停在启动画面？**  
-打开浏览器开发者工具查看控制台。若提示无法连接服务器，请确认容器状态与端口映射：`docker ps`、`docker logs focusbox`。
+打开浏览器开发者工具查看控制台。若提示无法连接服务器，请确认 `npm start` 仍在运行，并检查端口是否被占用。
 
 **Q：启动时报 `unable to open database file`？**  
-容器入口会以 root 修正 `/data` 权限后降权到 `node` 运行。若仍出现该错误，请确认 `/vol1/@appshare/focusbox` 所在存储卷可写，并查看 `docker logs focusbox` 以及 `/var/apps/focusbox/var/focusbox-main.log`。
+请确认 `data/` 目录（或 `DATA_DIR` / `DB_FILE` 指定的路径）存在且当前用户可写。
 
 **Q：桌面通知没有出现？**  
 浏览器通知通常要求 HTTPS 或 `localhost` 环境，并且需要用户授权。首次开启时请允许通知权限。
@@ -366,23 +255,17 @@ sudo chown -R 1000:1000 ./data
 **Q：收不到任务到期、打卡或每日汇总提醒？**
 先确认「设置 → 消息提醒」中已启用对应开关，并检查提醒时间与提醒时区是否正确。服务端每 20 秒检查一次，提醒最多延迟约 20 秒。外部推送需要在同一页面填写 Webhook 地址并点击「发送测试提醒」验证。
 
-**Q：为什么提醒没有出现在飞牛系统通知里？**
-飞牛 fnOS 目前没有开放第三方应用写入系统通知中心的接口。FocusBox 使用应用内消息铃铛，并可转发到 Bark、ntfy、Server酱、企业微信、钉钉、飞书或自定义 Webhook。
+**Q：为什么系统通知里没有提醒？**
+浏览器通知需要用户授权，部分浏览器还要求 HTTPS 或 `localhost`。FocusBox 同时把提醒保存在应用内消息铃铛中，并可转发到 Bark、ntfy、Server酱、企业微信、钉钉、飞书或自定义 Webhook。
 
 **Q：如何升级？**
+更新代码后重新执行 `npm start`（开发时用 `npm run dev`）。本机 `data/` 中的数据不会受影响。
 
-```bash
-docker compose build --pull
-docker compose up -d
-```
+**Q：如何修改时区？**
+设置 `TZ` 环境变量，例如 `Asia/Shanghai`，然后重新启动服务。
 
-数据卷保持不变，升级后刷新浏览器即可。
-
-**Q：如何修改时区？**  
-在 `docker-compose.yml` 中调整 `TZ`，例如 `Asia/Shanghai`，然后重新启动容器。
-
-**Q：可以在 ARM 设备（如树莓派、部分 NAS）上运行吗？**  
-可以。`node:24-alpine` 提供多架构镜像，在目标设备上执行 `docker build` 或使用对应架构的镜像即可。
+**Q：可以在 ARM 设备（如树莓派、部分 NAS）上运行吗？**
+可以。Node.js 24 支持 ARM，直接在该设备上执行 `npm start` 即可。
 
 ## 参考项目
 

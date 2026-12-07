@@ -15,7 +15,7 @@ const HOST = process.env.HOST || '0.0.0.0';
 const PUBLIC_DIR = path.join(__dirname, '..', 'public');
 const packageInfo = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
 
-// 默认只允许同源 iframe；飞牛安装包会把它放宽到 http:/https:，以便桌面窗口嵌入。
+// 默认只允许同源 iframe；如确需嵌入其他来源，可通过环境变量放宽。
 const FRAME_ANCESTORS = process.env.FOCUSBOX_FRAME_ANCESTORS || "'self'";
 
 seedIfNeeded();

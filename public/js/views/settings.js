@@ -138,7 +138,7 @@ export async function render(container) {
           </div>
           <div class="setting-note">
             <span class="settings-icon small">${icon('info', 16)}</span>
-            <p>飞牛系统通知中心暂未开放第三方写入，提醒会保存在应用内，并通过上面的渠道推送到手机。Bark 填 <code>https://api.day.app/&lt;key&gt;</code>，ntfy 填 <code>https://ntfy.sh/&lt;topic&gt;</code>，Server酱填 <code>https://sctapi.ftqq.com/&lt;key&gt;.send</code>，群机器人填完整 Webhook 地址。</p>
+            <p>浏览器系统通知需要用户授权，提醒会同时保存在应用内，并通过上面的渠道推送到手机。Bark 填 <code>https://api.day.app/&lt;key&gt;</code>，ntfy 填 <code>https://ntfy.sh/&lt;topic&gt;</code>，Server酱填 <code>https://sctapi.ftqq.com/&lt;key&gt;.send</code>，群机器人填完整 Webhook 地址。</p>
           </div>
           <div class="settings-actions">
             <span class="hint">测试会使用已保存的配置；番茄提醒需要页面保持打开或由服务端在结束时间推送。</span>
@@ -204,7 +204,7 @@ export async function render(container) {
         </div>
         <div class="setting-note">
           <span class="settings-icon small">${icon('info', 16)}</span>
-          <p>Docker 部署时请将 <code>/data</code> 目录挂载到宿主机，容器重启后数据不会丢失。</p>
+          <p>所有数据都保存在本机；建议定期在下方导出备份，换机或重装后可一键恢复。</p>
         </div>
       </section>
 
@@ -217,14 +217,14 @@ export async function render(container) {
           </div>
         </div>
         <p class="about-desc">
-          一个把随记、番茄钟与任务清单放在一起的自托管效率工具。从记下想法，到专注完成，再到回顾积累，所有数据都掌握在你自己手里。
+          一个把随记、番茄钟与任务清单放在一起的本地效率工具。从记下想法，到专注完成，再到回顾积累，所有数据都掌握在你自己手里。
         </p>
         <div class="about-tags">
           <span class="tag">随记</span>
           <span class="tag">番茄钟</span>
           <span class="tag">任务管理</span>
           <span class="tag">时间统计</span>
-          <span class="tag">Docker 自托管</span>
+          <span class="tag">本地优先</span>
         </div>
         <div class="divider"></div>
         <div class="about-links">
