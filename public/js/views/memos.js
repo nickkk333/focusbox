@@ -4,6 +4,15 @@ import { icon } from '../icons.js';
 import { openModal, confirmDialog, toast, emptyState } from '../components.js';
 import { renderMarkdown } from '../markdown.js';
 import { esc, formatDateCN, formatDateTime, relativeTime, todayStr, debounce } from '../utils.js';
+import {
+  prepareAttachment,
+  attachmentMeta,
+  putMedia,
+  getMediaUrl,
+  deleteMedia,
+  deleteMediaMany,
+  formatMediaDuration,
+} from '../media.js';
 
 const memoFilters = {
   tag: '',
@@ -17,6 +26,10 @@ const calendarState = {
 };
 
 const WEEKDAY_LABELS = ['一', '二', '三', '四', '五', '六', '日'];
+const MAX_ATTACHMENTS = 9;
+
+let lightboxEl = null;
+let lightboxKeyHandler = null;
 
 let cache = {
   memos: [],
@@ -72,7 +85,35 @@ function filteredMemos() {
   return memos;
 }
 
+function memoMediaHtml(memo) {
+  const attachments = Array.isArray(memo.attachments) ? memo.attachments : [];
+  if (!attachments.length) return '';
+  return `
+    <div class="memo-media">
+      ${attachments
+        .map((attachment) => {
+          const name = esc(attachment.name || (attachment.kind === 'video' ? '视频' : '图片'));
+          if (attachment.kind === 'video') {
+            return `
+              <figure class="memo-media-item memo-media-video" data-media-frame="${esc(attachment.id)}">
+                <video data-media-id="${esc(attachment.id)}" controls playsinline preload="metadata" title="${name}"></video>
+                <span class="memo-media-fallback">${icon('video', 20)}视频加载中…</span>
+                ${attachment.duration ? `<span class="memo-media-duration">${formatMediaDuration(attachment.duration)}</span>` : ''}
+              </figure>`;
+          }
+          return `
+            <button type="button" class="memo-media-item memo-media-image" data-preview-media="${esc(attachment.id)}" title="${name}">
+              <img data-media-id="${esc(attachment.id)}" alt="${name}" loading="lazy" />
+              <span class="memo-media-fallback">${icon('image', 20)}图片加载中…</span>
+            </button>`;
+        })
+        .join('')}
+    </div>
+  `;
+}
+
 function memoCardHtml(memo) {
+  const hasContent = Boolean(String(memo.content || '').trim());
   return `
     <article class="memo-card ${memo.pinned ? 'pinned' : ''}" data-memo-id="${memo.id}">
       <div class="memo-card-head">
@@ -92,7 +133,8 @@ function memoCardHtml(memo) {
           </div>
         </div>
       </div>
-      <div class="memo-content md">${renderMarkdown(memo.content)}</div>
+      ${hasContent ? `<div class="memo-content md">${renderMarkdown(memo.content)}</div>` : ''}
+      ${memoMediaHtml(memo)}
       ${
         memo.tags.length
           ? `<div class="tag-row memo-tags">${memo.tags
@@ -102,6 +144,92 @@ function memoCardHtml(memo) {
       }
       ${memo.updatedAt !== memo.createdAt ? `<span class="memo-edited">${icon('edit', 11)}已编辑</span>` : ''}
     </article>
+  `;
+}
+
+async function hydrateMedia(root) {
+  const nodes = [...root.querySelectorAll('[data-media-id]')];
+  await Promise.all(
+    nodes.map(async (node) => {
+      const id = node.dataset.mediaId;
+      const frame = node.closest('.memo-media-item');
+      const fallback = frame?.querySelector('.memo-media-fallback');
+      const url = await getMediaUrl(id);
+      if (!url) {
+        frame?.classList.add('missing');
+        if (fallback) fallback.textContent = '媒体文件缺失';
+        return;
+      }
+      const markLoaded = () => frame?.classList.add('loaded');
+      if (node.tagName === 'IMG') {
+        node.addEventListener('load', markLoaded, { once: true });
+        node.addEventListener('error', () => {
+          frame?.classList.add('missing');
+          if (fallback) fallback.textContent = '图片无法显示';
+        }, { once: true });
+        node.src = url;
+        if (node.complete && node.naturalWidth) markLoaded();
+      } else {
+        node.addEventListener('loadeddata', markLoaded, { once: true });
+        node.addEventListener('error', () => {
+          frame?.classList.add('missing');
+          if (fallback) fallback.textContent = '视频无法播放';
+        }, { once: true });
+        node.src = url;
+      }
+    })
+  );
+}
+
+function closeLightbox() {
+  if (lightboxKeyHandler) {
+    document.removeEventListener('keydown', lightboxKeyHandler);
+    lightboxKeyHandler = null;
+  }
+  if (!lightboxEl) return;
+  lightboxEl.remove();
+  lightboxEl = null;
+}
+
+function openLightbox(url, kind, name) {
+  if (!url) return;
+  closeLightbox();
+  const overlay = document.createElement('div');
+  overlay.className = 'memo-lightbox';
+  const media =
+    kind === 'video'
+      ? `<video src="${url}" controls autoplay playsinline></video>`
+      : `<img src="${url}" alt="${esc(name || '随记图片')}" />`;
+  overlay.innerHTML = `
+    <button type="button" class="memo-lightbox-close" aria-label="关闭">${icon('x', 20)}</button>
+    <div class="memo-lightbox-body">${media}</div>
+  `;
+  overlay.addEventListener('click', (event) => {
+    if (event.target === overlay || event.target.closest('.memo-lightbox-close')) closeLightbox();
+  });
+  lightboxEl = overlay;
+  document.body.appendChild(overlay);
+  lightboxKeyHandler = (event) => {
+    if (event.key === 'Escape') closeLightbox();
+  };
+  document.addEventListener('keydown', lightboxKeyHandler);
+}
+
+function pendingMediaHtml(attachment) {
+  const name = esc(attachment.name || (attachment.kind === 'video' ? '视频' : '图片'));
+  const preview = !attachment.previewUrl
+    ? `<span class="memo-pending-loading">${icon('image', 18)}加载中…</span>`
+    : attachment.kind === 'video'
+      ? `<video src="${attachment.previewUrl}" muted playsinline preload="metadata"></video>
+         <span class="memo-pending-play">${icon('play', 16)}</span>
+         ${attachment.duration ? `<span class="memo-media-duration">${formatMediaDuration(attachment.duration)}</span>` : ''}`
+      : `<img src="${attachment.previewUrl}" alt="${name}" />`;
+  return `
+    <figure class="memo-pending-item" data-pending-media="${esc(attachment.id)}">
+      ${preview}
+      <button type="button" class="memo-pending-remove" data-remove-media="${esc(attachment.id)}" aria-label="移除">${icon('x', 12)}</button>
+      <figcaption>${name}</figcaption>
+    </figure>
   `;
 }
 
@@ -232,14 +360,25 @@ export async function render(container) {
       memoFilters.archived
         ? `<div id="memo-calendar"></div>`
         : `<section class="card memo-composer" id="memo-composer">
-            <textarea class="textarea memo-input" id="memo-input" rows="4" maxlength="50000" placeholder="记录此刻的想法…&#10;支持 Markdown：加粗、行内代码、列表、引用，以及 #标签"></textarea>
+            <textarea class="textarea memo-input" id="memo-input" rows="4" maxlength="50000" placeholder="记录此刻的想法…&#10;可以添加图片或视频，支持 Markdown 与 #标签"></textarea>
+            <div class="memo-pending-media" id="memo-pending-media" hidden></div>
             <div class="memo-composer-foot">
               <div class="memo-hints">
+                <div class="memo-media-tools">
+                  <button type="button" class="btn btn-ghost btn-sm" data-pick-media="image">${icon('image', 15)}图片</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-pick-media="video">${icon('video', 15)}视频</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-capture-media="image">${icon('camera', 15)}拍照</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-capture-media="video">${icon('video', 15)}录像</button>
+                </div>
                 <span class="tag-preview" id="tag-preview"></span>
                 <span class="hint">Ctrl + Enter 发布</span>
               </div>
               <button type="button" class="btn btn-primary" id="memo-save">${icon('plus', 16)}发布随记</button>
             </div>
+            <input type="file" id="memo-image-input" accept="image/*" multiple hidden />
+            <input type="file" id="memo-video-input" accept="video/*" multiple hidden />
+            <input type="file" id="memo-camera-image" accept="image/*" capture="environment" hidden />
+            <input type="file" id="memo-camera-video" accept="video/*" capture="environment" hidden />
           </section>`
     }
 
@@ -291,6 +430,7 @@ export async function render(container) {
       return;
     }
     grid.innerHTML = memos.map(memoCardHtml).join('');
+    hydrateMedia(grid);
   }
 
   function renderCalendar() {
@@ -314,17 +454,139 @@ export async function render(container) {
     memoInput.addEventListener('input', debounce(updateTagPreview, 100));
   }
 
+  let composerAttachments = [];
+  let composerBusy = 0;
+  const pendingBox = container.querySelector('#memo-pending-media');
+
+  function renderPendingMedia() {
+    if (!pendingBox) return;
+    if (!composerAttachments.length) {
+      pendingBox.hidden = true;
+      pendingBox.innerHTML = '';
+      return;
+    }
+    pendingBox.hidden = false;
+    pendingBox.innerHTML = composerAttachments.map(pendingMediaHtml).join('');
+  }
+
+  async function addMediaFiles(files) {
+    const list = [...(files || [])].filter(Boolean);
+    if (!list.length) return;
+    const room = MAX_ATTACHMENTS - composerAttachments.length;
+    if (room <= 0) {
+      toast(`每条随记最多添加 ${MAX_ATTACHMENTS} 个图片或视频`, 'error', 2600);
+      return;
+    }
+    if (list.length > room) toast(`最多还能添加 ${room} 个`, 'error', 2200);
+    composerBusy += 1;
+    try {
+      for (const file of list.slice(0, room)) {
+        try {
+          const { meta, blob } = await prepareAttachment(file);
+          await putMedia(meta.id, blob);
+          composerAttachments.push({ ...meta, previewUrl: await getMediaUrl(meta.id) });
+          renderPendingMedia();
+        } catch (error) {
+          toast(error.message, 'error', 3200);
+        }
+      }
+    } finally {
+      composerBusy -= 1;
+    }
+  }
+
+  function captureMedia(kind, fallback, handler) {
+    const bridge = window.FocusBoxNative;
+    if (bridge && typeof bridge.captureMedia === 'function') {
+      window.__focusboxCaptureResult = async (payload) => {
+        if (!payload || payload.cancelled) {
+          if (payload && payload.error) toast(payload.error, 'error', 3000);
+          return;
+        }
+        try {
+          const response = await fetch(payload.url, { cache: 'no-store' });
+          if (!response.ok) throw new Error('读取拍摄文件失败');
+          const blob = await response.blob();
+          const file = new File(
+            [blob],
+            payload.name || (kind === 'video' ? '拍摄视频.mp4' : '拍摄照片.jpg'),
+            { type: payload.mime || blob.type || (kind === 'video' ? 'video/mp4' : 'image/jpeg') }
+          );
+          await handler([file]);
+        } catch (error) {
+          toast(error.message, 'error', 3200);
+        } finally {
+          if (payload.name && typeof bridge.deleteCapture === 'function') {
+            bridge.deleteCapture(payload.name);
+          }
+        }
+      };
+      try {
+        bridge.captureMedia(kind);
+        return;
+      } catch (_) {
+        /* 原生拍摄入口不可用时退回文件选择器 */
+      }
+    }
+    fallback?.click();
+  }
+
+  pendingBox?.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-remove-media]');
+    if (!button) return;
+    const id = button.dataset.removeMedia;
+    composerAttachments = composerAttachments.filter((item) => item.id !== id);
+    renderPendingMedia();
+    await deleteMedia(id);
+  });
+
+  const imageInput = container.querySelector('#memo-image-input');
+  const videoInput = container.querySelector('#memo-video-input');
+  const cameraImageInput = container.querySelector('#memo-camera-image');
+  const cameraVideoInput = container.querySelector('#memo-camera-video');
+
+  for (const [input, files] of [
+    [imageInput, () => imageInput.files],
+    [videoInput, () => videoInput.files],
+    [cameraImageInput, () => cameraImageInput.files],
+    [cameraVideoInput, () => cameraVideoInput.files],
+  ]) {
+    input?.addEventListener('change', () => {
+      addMediaFiles(files());
+      input.value = '';
+    });
+  }
+
+  container.querySelector('[data-pick-media="image"]')?.addEventListener('click', () => imageInput?.click());
+  container.querySelector('[data-pick-media="video"]')?.addEventListener('click', () => videoInput?.click());
+  container.querySelector('[data-capture-media="image"]')?.addEventListener('click', () =>
+    captureMedia('image', cameraImageInput, addMediaFiles)
+  );
+  container.querySelector('[data-capture-media="video"]')?.addEventListener('click', () =>
+    captureMedia('video', cameraVideoInput, addMediaFiles)
+  );
+
   async function saveMemo() {
     if (!memoInput) return;
+    if (composerBusy) {
+      toast('图片 / 视频正在处理，请稍候', 'error', 2200);
+      return;
+    }
     const content = memoInput.value.trim();
-    if (!content) {
+    if (!content && !composerAttachments.length) {
       memoInput.focus();
+      toast('写点什么，或添加图片 / 视频', 'error', 2200);
       return;
     }
     const button = container.querySelector('#memo-save');
     button.disabled = true;
     try {
-      await api.post('/api/memos', { content });
+      await api.post('/api/memos', {
+        content,
+        attachments: composerAttachments.map(attachmentMeta),
+      });
+      composerAttachments = [];
+      renderPendingMedia();
       memoInput.value = '';
       updateTagPreview();
       toast('随记已发布', 'success');
@@ -428,6 +690,21 @@ export async function render(container) {
       return;
     }
 
+    const preview = event.target.closest('[data-preview-media]');
+    if (preview) {
+      const id = preview.dataset.previewMedia;
+      const card = preview.closest('[data-memo-id]');
+      const memo = cache.memos.find((item) => item.id === Number(card?.dataset.memoId));
+      const attachment = (memo?.attachments || []).find((item) => item.id === id);
+      const url = await getMediaUrl(id);
+      if (!url) {
+        toast('媒体文件缺失，可能没有随备份一起导入', 'error', 3000);
+        return;
+      }
+      openLightbox(url, attachment?.kind || 'image', attachment?.name || '');
+      return;
+    }
+
     const card = event.target.closest('[data-memo-id]');
     const action = event.target.closest('[data-action]')?.dataset.action;
     if (!card || !action) return;
@@ -457,6 +734,7 @@ export async function render(container) {
         });
         if (!confirmed) return;
         await api.delete(`/api/memos/${memoId}`);
+        await deleteMediaMany((memo.attachments || []).map((item) => item.id));
         toast('随记已删除', 'success');
         refresh();
       } else if (action === 'edit') {
@@ -467,16 +745,40 @@ export async function render(container) {
     }
   });
 
-  function openEditModal(memo) {
+  async function openEditModal(memo) {
+    const editAttachments = [];
+    for (const attachment of Array.isArray(memo.attachments) ? memo.attachments : []) {
+      editAttachments.push({ ...attachment, previewUrl: await getMediaUrl(attachment.id) });
+    }
+    const removedIds = [];
+    const addedIds = [];
+    let saved = false;
+
     const modal = openModal({
       title: '编辑随记',
-      subtitle: '支持 Markdown 与 #标签',
+      subtitle: '支持 Markdown、#标签与图片视频',
       size: 'modal-md',
       body: `
         <form id="edit-memo-form" class="form-stack">
-          <textarea class="textarea memo-input" name="content" rows="10" maxlength="50000" autofocus>${esc(memo.content)}</textarea>
+          <textarea class="textarea memo-input" name="content" rows="8" maxlength="50000" autofocus>${esc(memo.content)}</textarea>
+          <div class="memo-edit-media">
+            <div class="memo-edit-media-head">
+              <strong>图片 / 视频</strong>
+              <div class="memo-media-tools">
+                <button type="button" class="btn btn-ghost btn-sm" data-edit-pick="image">${icon('image', 15)}图片</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-edit-pick="video">${icon('video', 15)}视频</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-edit-capture="image">${icon('camera', 15)}拍照</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-edit-capture="video">${icon('video', 15)}录像</button>
+              </div>
+            </div>
+            <div class="memo-pending-media" id="edit-pending-media"></div>
+            <input type="file" id="edit-image-input" accept="image/*" multiple hidden />
+            <input type="file" id="edit-video-input" accept="video/*" multiple hidden />
+            <input type="file" id="edit-camera-image" accept="image/*" capture="environment" hidden />
+            <input type="file" id="edit-camera-video" accept="video/*" capture="environment" hidden />
+          </div>
           <div class="form-foot">
-            <span class="hint">标签会自动从 #标签 中提取</span>
+            <span class="hint">标签会自动从 #标签 中提取，媒体只保存在本机</span>
             <div class="modal-actions">
               <button type="button" class="btn btn-ghost" data-cancel>取消</button>
               <button type="submit" class="btn btn-primary">保存修改</button>
@@ -486,16 +788,105 @@ export async function render(container) {
       `,
       onMount(root, close) {
         const form = root.querySelector('#edit-memo-form');
+        const editBox = root.querySelector('#edit-pending-media');
+        const imageInput = root.querySelector('#edit-image-input');
+        const videoInput = root.querySelector('#edit-video-input');
+        const cameraImageInput = root.querySelector('#edit-camera-image');
+        const cameraVideoInput = root.querySelector('#edit-camera-video');
+
+        let editBusy = 0;
+
+        function renderEditMedia() {
+          editBox.innerHTML = editAttachments.length
+            ? editAttachments.map(pendingMediaHtml).join('')
+            : '<p class="hint">还没有图片或视频，可以添加或直接拍摄。</p>';
+        }
+
+        async function addEditFiles(files) {
+          const list = [...(files || [])].filter(Boolean);
+          if (!list.length) return;
+          const room = MAX_ATTACHMENTS - editAttachments.length;
+          if (room <= 0) {
+            toast(`每条随记最多添加 ${MAX_ATTACHMENTS} 个图片或视频`, 'error', 2600);
+            return;
+          }
+          if (list.length > room) toast(`最多还能添加 ${room} 个`, 'error', 2200);
+          editBusy += 1;
+          try {
+            for (const file of list.slice(0, room)) {
+              try {
+                const { meta, blob } = await prepareAttachment(file);
+                await putMedia(meta.id, blob);
+                editAttachments.push({ ...meta, previewUrl: await getMediaUrl(meta.id) });
+                addedIds.push(meta.id);
+                renderEditMedia();
+              } catch (error) {
+                toast(error.message, 'error', 3200);
+              }
+            }
+          } finally {
+            editBusy -= 1;
+          }
+        }
+
+        editBox.addEventListener('click', async (event) => {
+          const button = event.target.closest('[data-remove-media]');
+          if (!button) return;
+          const id = button.dataset.removeMedia;
+          const index = editAttachments.findIndex((item) => item.id === id);
+          if (index < 0) return;
+          editAttachments.splice(index, 1);
+          if (addedIds.includes(id)) {
+            addedIds.splice(addedIds.indexOf(id), 1);
+            await deleteMedia(id);
+          } else {
+            removedIds.push(id);
+          }
+          renderEditMedia();
+        });
+
+        for (const [input, getFiles] of [
+          [imageInput, () => imageInput.files],
+          [videoInput, () => videoInput.files],
+          [cameraImageInput, () => cameraImageInput.files],
+          [cameraVideoInput, () => cameraVideoInput.files],
+        ]) {
+          input?.addEventListener('change', () => {
+            addEditFiles(getFiles());
+            input.value = '';
+          });
+        }
+
+        root.querySelector('[data-edit-pick="image"]').addEventListener('click', () => imageInput.click());
+        root.querySelector('[data-edit-pick="video"]').addEventListener('click', () => videoInput.click());
+        root.querySelector('[data-edit-capture="image"]').addEventListener('click', () =>
+          captureMedia('image', cameraImageInput, addEditFiles)
+        );
+        root.querySelector('[data-edit-capture="video"]').addEventListener('click', () =>
+          captureMedia('video', cameraVideoInput, addEditFiles)
+        );
+
+        renderEditMedia();
         root.querySelector('[data-cancel]').addEventListener('click', close);
         form.addEventListener('submit', async (event) => {
           event.preventDefault();
+          if (editBusy) {
+            toast('图片 / 视频正在处理，请稍候', 'error', 2200);
+            return;
+          }
           const content = form.elements.content.value.trim();
-          if (!content) {
+          if (!content && !editAttachments.length) {
             form.elements.content.focus();
+            toast('写点什么，或添加图片 / 视频', 'error', 2200);
             return;
           }
           try {
-            await api.patch(`/api/memos/${memo.id}`, { content });
+            await api.patch(`/api/memos/${memo.id}`, {
+              content,
+              attachments: editAttachments.map(attachmentMeta),
+            });
+            saved = true;
+            if (removedIds.length) await deleteMediaMany(removedIds);
             toast('随记已更新', 'success');
             close();
             refresh();
@@ -503,6 +894,9 @@ export async function render(container) {
             toast(error.message, 'error');
           }
         });
+      },
+      onClose() {
+        if (!saved && addedIds.length) deleteMediaMany(addedIds);
       },
     });
     return modal;

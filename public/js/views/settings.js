@@ -4,6 +4,7 @@ import { icon, LOGO_SVG } from '../icons.js';
 import { toast, confirmDialog, switchControl } from '../components.js';
 import { applyTheme } from '../theme.js';
 import { esc, fileToText } from '../utils.js';
+import { exportMedia, importMedia, pruneMedia, clearMedia } from '../media.js';
 
 let currentSettings = null;
 
@@ -182,9 +183,9 @@ export async function render(container) {
           <div class="data-action-row">
             <div>
               <strong>导出备份</strong>
-              <p>将所有任务、随记、专注记录与设置导出为 JSON 文件。</p>
+              <p>将所有任务、随记、图片视频、专注记录与设置导出为 JSON 文件。</p>
             </div>
-            <a class="btn btn-soft" href="/api/data/export" download>${icon('download', 16)}导出</a>
+            <button type="button" class="btn btn-soft" data-action="export">${icon('download', 16)}导出</button>
           </div>
           <div class="data-action-row">
             <div>
@@ -387,6 +388,40 @@ export async function render(container) {
     }
   });
 
+  container.querySelector('[data-action="export"]').addEventListener('click', async () => {
+    const button = container.querySelector('[data-action="export"]');
+    button.disabled = true;
+    try {
+      const payload = await api.get('/api/data/export');
+      const attachments = [];
+      for (const memo of payload.memos || []) {
+        if (Array.isArray(memo.attachments)) attachments.push(...memo.attachments);
+      }
+      const media = await exportMedia(attachments);
+      if (media.length) payload.media = { version: 1, items: media };
+      const text = JSON.stringify(payload, null, 2);
+      const name = `focusbox-backup-${new Date().toISOString().slice(0, 10)}.json`;
+      if (window.FocusBoxNative && typeof window.FocusBoxNative.saveText === 'function') {
+        window.FocusBoxNative.saveText(JSON.stringify({ filename: name, content: text }));
+        toast(media.length ? `正在导出备份（含 ${media.length} 个媒体）` : '正在导出备份', 'success', 2600);
+      } else {
+        const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = name;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        toast(media.length ? `备份已导出（含 ${media.length} 个媒体）` : '备份已导出', 'success', 2600);
+      }
+    } catch (error) {
+      toast(error.message, 'error', 4200);
+    } finally {
+      button.disabled = false;
+    }
+  });
+
   const fileInput = container.querySelector('#import-file');
   container.querySelector('[data-action="import"]').addEventListener('click', () => fileInput.click());
   fileInput.addEventListener('change', async () => {
@@ -411,11 +446,30 @@ export async function render(container) {
         danger: true,
       });
       if (!confirmed) return;
+      const mediaItems = Array.isArray(payload.media?.items) ? payload.media.items : [];
+      delete payload.media;
       const result = await api.post('/api/data/import', payload);
+      const keep = new Set();
+      for (const memo of payload.memos || []) {
+        for (const attachment of memo.attachments || []) {
+          if (attachment?.id) keep.add(attachment.id);
+        }
+      }
+      let restoredMedia = 0;
+      if (mediaItems.length) {
+        try {
+          restoredMedia = await importMedia(mediaItems);
+        } catch (_) {
+          toast('随记媒体恢复失败，文字内容已导入', 'error', 5000);
+        }
+      }
+      await pruneMedia(keep);
       toast(
-        `导入成功：${result.counts?.tasks || 0} 个任务、${result.counts?.memos || 0} 条随记`,
+        `导入成功：${result.counts?.tasks || 0} 个任务、${result.counts?.memos || 0} 条随记${
+          restoredMedia ? `、${restoredMedia} 个媒体` : ''
+        }`,
         'success',
-        4000
+        4200
       );
       setTimeout(() => location.reload(), 1000);
     } catch (error) {
@@ -433,6 +487,7 @@ export async function render(container) {
     if (!confirmed) return;
     try {
       await api.post('/api/data/reset');
+      await clearMedia();
       toast('已恢复初始状态，正在重新加载…', 'success', 2500);
       setTimeout(() => location.reload(), 900);
     } catch (error) {

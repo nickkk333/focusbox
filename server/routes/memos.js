@@ -2,7 +2,7 @@
 
 const express = require('express');
 const { db, nowIso } = require('../db');
-const { httpError, asText, parseId, extractTags, mapMemo } = require('../utils');
+const { httpError, asText, parseId, extractTags, sanitizeAttachments, mapMemo } = require('../utils');
 
 const router = express.Router();
 
@@ -66,14 +66,15 @@ router.get('/', (req, res) => {
 
 router.post('/', (req, res) => {
   const content = asText(req.body?.content, { max: 50000 }).trim();
-  if (!content) throw httpError(400, '随记内容不能为空');
+  const attachments = sanitizeAttachments(req.body?.attachments);
+  if (!content && !attachments.length) throw httpError(400, '随记内容或图片视频不能为空');
   const tags = extractTags(content);
   const now = nowIso();
   const info = db
     .prepare(
-      'INSERT INTO memos (content, tags, pinned, archived, created_at, updated_at) VALUES (?, ?, ?, 0, ?, ?)'
+      'INSERT INTO memos (content, tags, attachments, pinned, archived, created_at, updated_at) VALUES (?, ?, ?, ?, 0, ?, ?)'
     )
-    .run(content, JSON.stringify(tags), req.body?.pinned ? 1 : 0, now, now);
+    .run(content, JSON.stringify(tags), JSON.stringify(attachments), req.body?.pinned ? 1 : 0, now, now);
   const row = db.prepare('SELECT * FROM memos WHERE id = ?').get(Number(info.lastInsertRowid));
   res.status(201).json({ memo: mapMemo(row) });
 });
@@ -84,19 +85,22 @@ router.patch('/:id', (req, res) => {
   if (!memo) throw httpError(404, '随记不存在');
 
   const content = req.body?.content === undefined ? memo.content : asText(req.body.content, { max: 50000 }).trim();
-  if (!content) throw httpError(400, '随记内容不能为空');
+  let currentAttachments = [];
+  try {
+    currentAttachments = sanitizeAttachments(JSON.parse(memo.attachments || '[]'));
+  } catch (_) {
+    currentAttachments = [];
+  }
+  const attachments =
+    req.body?.attachments === undefined ? currentAttachments : sanitizeAttachments(req.body.attachments);
+  if (!content && !attachments.length) throw httpError(400, '随记内容或图片视频不能为空');
   const tags = req.body?.content === undefined ? memo.tags : JSON.stringify(extractTags(content));
   const pinned = req.body?.pinned === undefined ? memo.pinned : req.body.pinned ? 1 : 0;
   const archived = req.body?.archived === undefined ? memo.archived : req.body.archived ? 1 : 0;
 
-  db.prepare('UPDATE memos SET content = ?, tags = ?, pinned = ?, archived = ?, updated_at = ? WHERE id = ?').run(
-    content,
-    tags,
-    pinned,
-    archived,
-    nowIso(),
-    id
-  );
+  db.prepare(
+    'UPDATE memos SET content = ?, tags = ?, attachments = ?, pinned = ?, archived = ?, updated_at = ? WHERE id = ?'
+  ).run(content, tags, JSON.stringify(attachments), pinned, archived, nowIso(), id);
   const row = db.prepare('SELECT * FROM memos WHERE id = ?').get(id);
   res.json({ memo: mapMemo(row) });
 });

@@ -76,6 +76,7 @@ db.exec(`
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     content TEXT NOT NULL,
     tags TEXT NOT NULL DEFAULT '[]',
+    attachments TEXT NOT NULL DEFAULT '[]',
     pinned INTEGER NOT NULL DEFAULT 0,
     archived INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
@@ -153,6 +154,12 @@ if (!taskColumns.some((column) => column.name === 'task_type')) {
 }
 db.exec('CREATE INDEX IF NOT EXISTS idx_tasks_start ON tasks(start_date)');
 db.exec('CREATE INDEX IF NOT EXISTS idx_tasks_type ON tasks(task_type)');
+
+// 旧版本随记没有附件列，启动时补列。
+const memoColumns = db.prepare('PRAGMA table_info(memos)').all();
+if (!memoColumns.some((column) => column.name === 'attachments')) {
+  db.exec("ALTER TABLE memos ADD COLUMN attachments TEXT NOT NULL DEFAULT '[]'");
+}
 
 const SETTINGS_DEFAULTS = Object.freeze({
   focusMinutes: 25,

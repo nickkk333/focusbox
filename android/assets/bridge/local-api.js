@@ -11,7 +11,7 @@
 const STORAGE_KEY = 'focusbox.local.v2';
 const NOTIFICATIONS_KEY = 'focusbox.local.notifications.v2';
 // 与 package.json / MainActivity 的发布版本一致；离线 APK 没有运行时配置文件，故内置常量。
-const VERSION = '1.2.2';
+const VERSION = '1.3.0';
 const PALETTE = ['#ef5b4c', '#f59e0b', '#2f9e79', '#4c7bf4', '#8b5cf6', '#ec4899', '#14b8a6', '#64748b'];
 const MODES = ['focus', 'short', 'long'];
 const TASK_TYPES = ['single', 'daily'];
@@ -114,6 +114,37 @@ function extractTags(content) {
     if (tags.length >= 20) break;
   }
   return tags;
+}
+
+function sanitizeAttachments(value) {
+  if (!Array.isArray(value)) return [];
+  const attachments = [];
+  const seen = new Set();
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || attachments.length >= 12) continue;
+    const id = asText(item.id, { max: 80 }).trim();
+    if (!/^[A-Za-z0-9_-]{6,80}$/.test(id) || seen.has(id)) continue;
+    const kind = item.kind === 'video' ? 'video' : item.kind === 'image' ? 'image' : '';
+    const mime = asText(item.mime, { max: 100 }).trim().toLowerCase();
+    if (!kind || !mime.startsWith(`${kind}/`)) continue;
+    const name = asText(item.name, { max: 120 }).trim() || (kind === 'video' ? '视频' : '图片');
+    const size = asInt(item.size, { min: 0, max: 200 * 1024 * 1024, fallback: 0 });
+    const width = asInt(item.width, { min: 0, max: 100000, fallback: 0 });
+    const height = asInt(item.height, { min: 0, max: 100000, fallback: 0 });
+    const duration = Math.min(3600, Math.max(0, Number(item.duration) || 0));
+    seen.add(id);
+    attachments.push({
+      id,
+      kind,
+      name,
+      mime,
+      size,
+      width: width || null,
+      height: height || null,
+      duration: duration || null,
+    });
+  }
+  return attachments;
 }
 
 function clampInt(value, min, max, fallback) {
@@ -788,6 +819,7 @@ export function createLocalApi({
         tags: ['使用指南', '专注'],
         pinned: true,
         archived: false,
+        attachments: [],
         createdAt,
         updatedAt: createdAt,
       },
@@ -855,6 +887,7 @@ export function createLocalApi({
       tags: Array.isArray(row.tags) ? row.tags.slice() : [],
       pinned: Boolean(row.pinned),
       archived: Boolean(row.archived),
+      attachments: sanitizeAttachments(row.attachments),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };
@@ -1380,6 +1413,7 @@ export function createLocalApi({
       tags: extractTags(text),
       pinned: false,
       archived: false,
+      attachments: [],
       createdAt: now,
       updatedAt: now,
     });
@@ -1431,7 +1465,8 @@ export function createLocalApi({
 
   function createMemo(body) {
     const content = asText(body.content, { max: 50000 }).trim();
-    if (!content) throw httpError(400, '随记内容不能为空');
+    const attachments = sanitizeAttachments(body.attachments);
+    if (!content && !attachments.length) throw httpError(400, '随记内容或图片视频不能为空');
     const tags = extractTags(content);
     const now = nowIso();
     const memo = {
@@ -1440,6 +1475,7 @@ export function createLocalApi({
       tags,
       pinned: Boolean(body.pinned),
       archived: false,
+      attachments,
       createdAt: now,
       updatedAt: now,
     };
@@ -1453,12 +1489,15 @@ export function createLocalApi({
     const memo = state.memos.find((m) => m.id === id);
     if (!memo) throw httpError(404, '随记不存在');
     const content = body.content === undefined ? memo.content : asText(body.content, { max: 50000 }).trim();
-    if (!content) throw httpError(400, '随记内容不能为空');
+    const attachments =
+      body.attachments === undefined ? sanitizeAttachments(memo.attachments) : sanitizeAttachments(body.attachments);
+    if (!content && !attachments.length) throw httpError(400, '随记内容或图片视频不能为空');
     const tags = body.content === undefined ? memo.tags : extractTags(content);
     const pinned = body.pinned === undefined ? memo.pinned : Boolean(body.pinned);
     const archived = body.archived === undefined ? memo.archived : Boolean(body.archived);
     memo.content = content;
     memo.tags = tags;
+    memo.attachments = attachments;
     memo.pinned = pinned;
     memo.archived = archived;
     memo.updatedAt = nowIso();
@@ -1839,7 +1878,8 @@ export function createLocalApi({
       const used = new Set();
       for (const item of arrayOf(payload, 'memos')) {
         const content = asText(item?.content, { max: 50000 }).trim();
-        if (!content) continue;
+        const attachments = sanitizeAttachments(item?.attachments);
+        if (!content && !attachments.length) continue;
         const tags = Array.isArray(item?.tags)
           ? item.tags.map((tag) => asText(tag, { max: 32 })).slice(0, 20)
           : [];
@@ -1847,6 +1887,7 @@ export function createLocalApi({
           id: allocAuto(used, item?.id),
           content,
           tags,
+          attachments,
           pinned: Boolean(item?.pinned),
           archived: Boolean(item?.archived),
           createdAt: isoOrNull(item?.createdAt) || nowStr,

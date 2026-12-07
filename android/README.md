@@ -4,8 +4,9 @@
 
 - 任务、番茄钟、随记、统计、设置与提醒全部可用。
 - 随记支持精确到分钟的时间、按月归档日历、完成任务自动随记，以及 23:00 未写随记提醒。
-- 数据保存在手机本机的 WebView `localStorage` 中，只有这台手机能看到。
-- 备份导出通过系统「保存到」窗口保存为 JSON，导入使用系统文件选择器。
+- 随记可添加图片 / 视频，也可直接调用系统相机拍照、录像；图片会自动压缩，视频限制在 50MB 内。
+- 媒体二进制保存在 WebView 的 IndexedDB 中，随记文字与本地数据仍在 `localStorage`。
+- 备份导出通过系统「保存到」窗口保存为 JSON（包含图片视频的 data URL），导入使用系统文件选择器。
 - 卸载应用会删除本机数据，请先导出备份。
 
 ## 构建
@@ -19,8 +20,8 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 输出：
 
 ```text
-release/focusbox-android-1.2.2.apk
-release/focusbox-android-1.2.2.apk.sha256
+release/focusbox-android-1.3.0.apk
+release/focusbox-android-1.3.0.apk.sha256
 ```
 
 脚本会自动使用 `.tools/jdk` 与 `.tools/android-sdk`，也支持通过 `JAVA_HOME`、`ANDROID_SDK_ROOT` 指定。签名沿用仓库内的 `keystore/focusbox.jks`，因此可以覆盖安装旧版本。

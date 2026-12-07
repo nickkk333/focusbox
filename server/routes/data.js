@@ -3,7 +3,7 @@
 const express = require('express');
 const { db, nowIso, readSettings, writeSettings, transaction } = require('../db');
 const { seedIfNeeded } = require('../seed');
-const { httpError, asText, asInt } = require('../utils');
+const { httpError, asText, asInt, sanitizeAttachments } = require('../utils');
 
 const router = express.Router();
 
@@ -56,12 +56,19 @@ function exportAll() {
     } catch (_) {
       tags = [];
     }
+    let attachments = [];
+    try {
+      attachments = sanitizeAttachments(JSON.parse(row.attachments || '[]'));
+    } catch (_) {
+      attachments = [];
+    }
     return {
       id: row.id,
       content: row.content,
       tags,
       pinned: Boolean(row.pinned),
       archived: Boolean(row.archived),
+      attachments,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     };
@@ -239,16 +246,18 @@ router.post('/import', (req, res) => {
     }
 
     const insertMemo = db.prepare(
-      'INSERT INTO memos (id, content, tags, pinned, archived, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO memos (id, content, tags, attachments, pinned, archived, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
     );
     for (const item of arrayOf(payload, 'memos')) {
       const content = asText(item?.content, { max: 50000 }).trim();
-      if (!content) continue;
+      const attachments = sanitizeAttachments(item?.attachments);
+      if (!content && !attachments.length) continue;
       const tags = Array.isArray(item?.tags) ? item.tags.map((tag) => asText(tag, { max: 32 })).slice(0, 20) : [];
       insertMemo.run(
         asInt(item?.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 }) || null,
         content,
         JSON.stringify(tags),
+        JSON.stringify(attachments),
         item?.pinned ? 1 : 0,
         item?.archived ? 1 : 0,
         isoOrNull(item?.createdAt) || now,

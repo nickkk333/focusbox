@@ -84,6 +84,37 @@ function mapTask(row, extra = {}) {
   };
 }
 
+function sanitizeAttachments(value) {
+  if (!Array.isArray(value)) return [];
+  const attachments = [];
+  const seen = new Set();
+  for (const item of value) {
+    if (!item || typeof item !== 'object' || attachments.length >= 12) continue;
+    const id = asText(item.id, { max: 80 }).trim();
+    if (!/^[A-Za-z0-9_-]{6,80}$/.test(id) || seen.has(id)) continue;
+    const kind = item.kind === 'video' ? 'video' : item.kind === 'image' ? 'image' : '';
+    const mime = asText(item.mime, { max: 100 }).trim().toLowerCase();
+    if (!kind || !mime.startsWith(`${kind}/`)) continue;
+    const name = asText(item.name, { max: 120 }).trim() || (kind === 'video' ? '视频' : '图片');
+    const size = asInt(item.size, { min: 0, max: 200 * 1024 * 1024, fallback: 0 });
+    const width = asInt(item.width, { min: 0, max: 100000, fallback: 0 });
+    const height = asInt(item.height, { min: 0, max: 100000, fallback: 0 });
+    const duration = Math.min(3600, Math.max(0, Number(item.duration) || 0));
+    seen.add(id);
+    attachments.push({
+      id,
+      kind,
+      name,
+      mime,
+      size,
+      width: width || null,
+      height: height || null,
+      duration: duration || null,
+    });
+  }
+  return attachments;
+}
+
 function mapMemo(row) {
   let tags = [];
   try {
@@ -92,12 +123,19 @@ function mapMemo(row) {
   } catch (_) {
     /* 忽略损坏的标签数据 */
   }
+  let attachments = [];
+  try {
+    attachments = sanitizeAttachments(JSON.parse(row.attachments || '[]'));
+  } catch (_) {
+    attachments = [];
+  }
   return {
     id: row.id,
     content: row.content,
     tags,
     pinned: Boolean(row.pinned),
     archived: Boolean(row.archived),
+    attachments,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -137,6 +175,7 @@ module.exports = {
   asDateString,
   parseId,
   extractTags,
+  sanitizeAttachments,
   mapTask,
   mapMemo,
   mapProject,

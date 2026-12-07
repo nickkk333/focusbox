@@ -1,14 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.nickkk333.focusbox"
-    android:versionCode="13"
-    android:versionName="1.2.2">
+    android:versionCode="14"
+    android:versionName="1.3.0">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
     <!-- WebView 以虚拟 HTTPS 源加载内置资源，全部请求由 shouldInterceptRequest 拦截。
          保留网络权限只是为了兼容部分设备的 WebView 初始化，应用不会发起任何网络请求。 -->
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- Android 11+ 需要声明才能查询相机 / 录像应用，用于授予写入临时文件的权限。 -->
+    <queries>
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.media.action.VIDEO_CAPTURE" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"
@@ -28,5 +38,11 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <provider
+            android:name=".CaptureFileProvider"
+            android:authorities="com.nickkk333.focusbox.capture"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

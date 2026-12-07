@@ -3,10 +3,12 @@ package com.nickkk333.focusbox;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
+import android.provider.MediaStore;
 import android.text.TextUtils;
 import android.util.Log;
 import android.view.Gravity;
@@ -37,6 +39,9 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -62,7 +67,10 @@ public class MainActivity extends Activity {
 
     private static final int REQUEST_FILE_CHOOSER = 1001;
     private static final int REQUEST_SAVE_EXPORT = 1002;
+    private static final int REQUEST_CAPTURE_IMAGE = 1003;
+    private static final int REQUEST_CAPTURE_VIDEO = 1004;
     private static final int MENU_REFRESH = 1;
+    private static final long MAX_CAPTURE_BYTES = 50L * 1024 * 1024;
 
     // 仅本地调试时改为 true，正式 APK 保持 false。
     private static final boolean WEBVIEW_DEBUG = false;
@@ -76,6 +84,8 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private String pendingExportContent;
     private String pendingExportName;
+    private String captureFileName;
+    private String captureKind;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -260,6 +270,29 @@ public class MainActivity extends Activity {
         webView.evaluateJavascript(script, null);
     }
 
+    private void copyUriToFile(Uri source, File target) {
+        InputStream input = null;
+        OutputStream output = null;
+        try {
+            input = getContentResolver().openInputStream(source);
+            if (input == null) return;
+            output = new FileOutputStream(target, false);
+            byte[] buffer = new byte[8192];
+            int read;
+            while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+            output.flush();
+        } catch (Exception error) {
+            Log.w("FocusBoxAndroid", "copy capture failed", error);
+        } finally {
+            if (input != null) {
+                try { input.close(); } catch (Exception ignored) { }
+            }
+            if (output != null) {
+                try { output.close(); } catch (Exception ignored) { }
+            }
+        }
+    }
+
     /** 把虚拟 origin 的请求映射到 APK 内置资源。 */
     private WebResourceResponse serveLocalAsset(WebResourceRequest request) {
         Uri uri = request.getUrl();
@@ -269,6 +302,11 @@ public class MainActivity extends Activity {
 
         String path = uri.getPath();
         if (path == null || path.isEmpty() || "/".equals(path)) path = "/index.html";
+
+        // 前端读取刚刚拍摄的临时文件，处理后写入 IndexedDB。
+        if (path.startsWith("/local-capture/")) {
+            return serveCapture(path.substring("/local-capture/".length()));
+        }
 
         // 漏网的相对 /api 请求：明确报错，不要发到不存在的域名
         if (path.equals("/api") || path.startsWith("/api/")) {
@@ -294,6 +332,23 @@ public class MainActivity extends Activity {
         } catch (Exception e) {
             Log.w("FocusBoxAndroid", "asset missing: " + assetPath);
             return jsonAssetResponse(404, "{ \"error\": \"资源不存在\" }");
+        }
+    }
+
+    /** 把缓存目录中的拍摄文件提供给 WebView（只读、只允许单个文件名）。 */
+    private WebResourceResponse serveCapture(String encodedName) {
+        try {
+            String name = Uri.decode(encodedName);
+            File dir = CaptureFileProvider.captureDir(this);
+            File file = new File(dir, name);
+            String base = dir.getCanonicalPath() + File.separator;
+            if (!file.getCanonicalPath().startsWith(base) || !file.isFile()) {
+                return jsonAssetResponse(404, "{ \"error\": \"拍摄文件不存在\" }");
+            }
+            return assetResponse(200, "OK", mimeFor(name), null, new FileInputStream(file));
+        } catch (Exception error) {
+            Log.w("FocusBoxAndroid", "serve capture failed", error);
+            return jsonAssetResponse(404, "{ \"error\": \"拍摄文件读取失败\" }");
         }
     }
 
@@ -345,6 +400,12 @@ public class MainActivity extends Activity {
         if (path.endsWith(".svg")) return "image/svg+xml";
         if (path.endsWith(".png")) return "image/png";
         if (path.endsWith(".jpg") || path.endsWith(".jpeg")) return "image/jpeg";
+        if (path.endsWith(".webp")) return "image/webp";
+        if (path.endsWith(".gif")) return "image/gif";
+        if (path.endsWith(".mp4")) return "video/mp4";
+        if (path.endsWith(".webm")) return "video/webm";
+        if (path.endsWith(".3gp")) return "video/3gpp";
+        if (path.endsWith(".mov")) return "video/quicktime";
         if (path.endsWith(".woff2")) return "font/woff2";
         if (path.endsWith(".ico")) return "image/x-icon";
         return "application/octet-stream";
@@ -382,6 +443,120 @@ public class MainActivity extends Activity {
                     }
                 }
             });
+        }
+
+        /** 直接调用系统相机 / 录像界面。 */
+        @JavascriptInterface
+        public void captureMedia(final String kind) {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    startCapture("video".equals(kind) ? "video" : "image");
+                }
+            });
+        }
+
+        /** 前端处理完拍摄文件后删除临时文件。 */
+        @JavascriptInterface
+        public void deleteCapture(final String name) {
+            if (name == null || name.isEmpty()) return;
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        File dir = CaptureFileProvider.captureDir(MainActivity.this);
+                        File file = new File(dir, name);
+                        String base = dir.getCanonicalPath() + File.separator;
+                        if (file.getCanonicalPath().startsWith(base)) {
+                            //noinspection ResultOfMethodCallIgnored
+                            file.delete();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }).start();
+        }
+    }
+
+    private void startCapture(String kind) {
+        if (webView == null) return;
+        if (captureFileName != null) {
+            Toast.makeText(this, "相机正在打开，请稍候", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        boolean video = "video".equals(kind);
+        String extension = video ? ".mp4" : ".jpg";
+        String name = "cap_" + System.currentTimeMillis() + extension;
+        File dir = CaptureFileProvider.captureDir(this);
+        File file = new File(dir, name);
+        try {
+            if (!file.exists() && !file.createNewFile()) {
+                throw new IllegalStateException("无法创建拍摄文件");
+            }
+        } catch (Exception error) {
+            notifyCaptureResult(kind, null, null, "无法创建拍摄文件");
+            return;
+        }
+
+        Uri uri = CaptureFileProvider.uriFor(name);
+        Intent intent = new Intent(video ? MediaStore.ACTION_VIDEO_CAPTURE : MediaStore.ACTION_IMAGE_CAPTURE);
+        intent.putExtra(MediaStore.EXTRA_OUTPUT, uri);
+        if (video) {
+            intent.putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 0);
+            intent.putExtra(MediaStore.EXTRA_DURATION_LIMIT, 90);
+            intent.putExtra(MediaStore.EXTRA_SIZE_LIMIT, MAX_CAPTURE_BYTES);
+        }
+        int flags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION;
+        intent.addFlags(flags);
+
+        List<ResolveInfo> targets = getPackageManager().queryIntentActivities(intent, 0);
+        if (targets.isEmpty()) {
+            //noinspection ResultOfMethodCallIgnored
+            file.delete();
+            notifyCaptureResult(kind, null, null, video ? "没有找到可用的录像应用" : "没有找到可用的相机应用");
+            return;
+        }
+        for (ResolveInfo target : targets) {
+            try {
+                grantUriPermission(target.activityInfo.packageName, uri, flags);
+            } catch (Exception ignored) {
+                /* 个别相机包不接受显式授权，仍可依赖 Intent 的 grant 标志 */
+            }
+        }
+
+        captureFileName = name;
+        captureKind = kind;
+        try {
+            startActivityForResult(intent, video ? REQUEST_CAPTURE_VIDEO : REQUEST_CAPTURE_IMAGE);
+        } catch (ActivityNotFoundException error) {
+            //noinspection ResultOfMethodCallIgnored
+            file.delete();
+            captureFileName = null;
+            captureKind = null;
+            notifyCaptureResult(kind, null, null, video ? "没有找到可用的录像应用" : "没有找到可用的相机应用");
+        }
+    }
+
+    private void notifyCaptureResult(String kind, String fileName, String mime, String error) {
+        if (webView == null) return;
+        try {
+            JSONObject payload = new JSONObject();
+            payload.put("kind", kind);
+            if (error != null) {
+                payload.put("cancelled", true);
+                payload.put("error", error);
+            } else if (fileName != null) {
+                payload.put("cancelled", false);
+                payload.put("name", fileName);
+                payload.put("url", "/local-capture/" + Uri.encode(fileName));
+                payload.put("mime", mime == null ? mimeFor(fileName) : mime);
+            } else {
+                payload.put("cancelled", true);
+            }
+            String script = "window.__focusboxCaptureResult && window.__focusboxCaptureResult("
+                    + payload.toString() + ");";
+            webView.evaluateJavascript(script, null);
+        } catch (JSONException ignored) {
         }
     }
 
@@ -490,6 +665,39 @@ public class MainActivity extends Activity {
             }
             filePathCallback.onReceiveValue(results);
             filePathCallback = null;
+            return;
+        }
+
+        if (requestCode == REQUEST_CAPTURE_IMAGE || requestCode == REQUEST_CAPTURE_VIDEO) {
+            String name = captureFileName;
+            String kind = captureKind;
+            captureFileName = null;
+            captureKind = null;
+            if (name == null) return;
+            File file = new File(CaptureFileProvider.captureDir(this), name);
+            if (resultCode != RESULT_OK) {
+                //noinspection ResultOfMethodCallIgnored
+                file.delete();
+                notifyCaptureResult(kind, null, null, null);
+                return;
+            }
+            // 少数相机应用忽略 EXTRA_OUTPUT，改为通过返回的 data URI 读取。
+            if ((!file.isFile() || file.length() == 0) && data != null && data.getData() != null) {
+                copyUriToFile(data.getData(), file);
+            }
+            if (!file.isFile() || file.length() == 0) {
+                //noinspection ResultOfMethodCallIgnored
+                file.delete();
+                notifyCaptureResult(kind, null, null, "拍摄没有生成文件，请重试");
+                return;
+            }
+            if (file.length() > MAX_CAPTURE_BYTES) {
+                //noinspection ResultOfMethodCallIgnored
+                file.delete();
+                notifyCaptureResult(kind, null, null, "拍摄文件超过 50MB，请拍短一点");
+                return;
+            }
+            notifyCaptureResult(kind, name, mimeFor(name), null);
             return;
         }
 
