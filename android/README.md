@@ -1,0 +1,45 @@
+# FocusBox Android 客户端（离线版）
+
+完全离线的 Android 客户端：网页版界面与数据层都打包在 APK 内，安装后直接使用，不需要服务器、不需要填写地址、不需要登录，也不会与其他设备同步。
+
+- 任务、番茄钟、备忘、统计、设置与提醒全部可用。
+- 数据保存在手机本机的 WebView `localStorage` 中，只有这台手机能看到。
+- 备份导出通过系统「保存到」窗口保存为 JSON，导入使用系统文件选择器。
+- 卸载应用会删除本机数据，请先导出备份。
+
+## 构建
+
+需要 JDK 17、Android SDK Platform 34 和 Build Tools 34.0.0。仓库的 `.tools/` 目录已可直接使用：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File android\build.ps1
+```
+
+输出：
+
+```text
+release/focusbox-android-1.2.0.apk
+release/focusbox-android-1.2.0.apk.sha256
+```
+
+脚本会自动使用 `.tools/jdk` 与 `.tools/android-sdk`，也支持通过 `JAVA_HOME`、`ANDROID_SDK_ROOT` 指定。签名沿用仓库内的 `keystore/focusbox.jks`，因此可以覆盖安装旧版本。
+
+构建时会：
+
+1. 把 `public/` 复制为 APK 内的 `assets/app/`。
+2. 把 `android/assets/bridge/` 复制为 APK 内的 `assets/bridge/`。
+3. 用虚拟源 `https://focusbox.app/` 加载页面，避免 `file://` 下 ES Modules 无法工作。
+
+## 安装与使用
+
+1. 将 APK 传到手机安装，允许「安装未知来源应用」。
+2. 打开即进入界面，无需任何配置。
+3. 换手机或重装前，在「设置」页导出备份；在新设备上导入即可恢复。
+
+## 说明
+
+- 最低 Android 7.0（API 24），目标 Android 14（API 34）。
+- 应用不会请求任何业务接口：`/api/*` 由内置的 `local-api.js` 在 WebView 内直接响应。
+- 首页 `index.html` 由原生层注入 `native-bridge.js`，把前端的相对 API 请求转发到本地数据层。
+- 导出备份不走网络，原生层收到 JSON 后调用系统「保存到」对话框。
+- `android:allowBackup="false"`，系统云备份不会带上本机数据。
