@@ -391,7 +391,7 @@
   opacity: 1;
 }
 
-/* ---------- 备忘 ---------- */
+/* ---------- 随记 ---------- */
 
 .memo-toolbar {
   display: flex;
@@ -698,6 +698,167 @@
   margin-top: 8px;
   color: var(--text-tertiary);
   font-size: 10px;
+}
+
+.memo-archived-mark {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--text-tertiary);
+  font-size: 10px;
+  white-space: nowrap;
+}
+
+/* ---------- 随记归档日历 ---------- */
+
+.memo-calendar-card {
+  margin-bottom: 18px;
+  padding: 18px 20px;
+}
+
+.memo-calendar-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.memo-calendar-head h3 {
+  margin: 0 0 4px;
+  font-size: 15px;
+}
+
+.memo-calendar-head p {
+  margin: 0;
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+}
+
+.memo-calendar-nav {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.memo-calendar-month {
+  min-width: 92px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.memo-calendar-weekdays,
+.memo-calendar-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 5px;
+}
+
+.memo-calendar-weekdays {
+  margin-bottom: 5px;
+}
+
+.memo-calendar-weekdays span {
+  color: var(--text-tertiary);
+  font-size: 10px;
+  text-align: center;
+}
+
+.memo-cal-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  aspect-ratio: 1;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.memo-cal-cell:hover {
+  background: var(--bg-soft);
+}
+
+.memo-cal-cell.empty {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.memo-cal-cell.has-memo {
+  background: var(--bg-soft);
+  color: var(--text);
+}
+
+.memo-cal-cell.today {
+  border-color: var(--border-strong);
+}
+
+.memo-cal-cell.active,
+.memo-cal-cell.active:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+.memo-cal-cell:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.memo-cal-mark {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+  min-width: 12px;
+  height: 12px;
+  padding: 0 3px;
+  border-radius: 6px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 8.5px;
+  font-weight: 600;
+  line-height: 12px;
+  text-align: center;
+}
+
+.memo-calendar-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+  color: var(--text-tertiary);
+  font-size: 11.5px;
+}
+
+@media (max-width: 520px) {
+  .memo-calendar-card {
+    padding: 14px;
+  }
+
+  .memo-calendar-month {
+    min-width: 72px;
+    font-size: 11px;
+  }
+
+  .memo-cal-cell {
+    min-height: 28px;
+    border-radius: 6px;
+    font-size: 11px;
+  }
 }
 
 /* ---------- 统计 ---------- */

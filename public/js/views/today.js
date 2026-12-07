@@ -17,7 +17,7 @@ import {
   isDailyTask,
   isTaskOnDate,
   priorityMeta,
-  relativeTime,
+  formatDateTime,
 } from '../utils.js';
 
 function statCard(iconName, value, label, hint, tone = '') {
@@ -199,13 +199,13 @@ export async function render(container) {
               <h3>随手记</h3>
               <p>灵感和待办，先记下来再说</p>
             </div>
-            <a class="card-link" href="#/memos">全部备忘${icon('arrow-right', 14)}</a>
+            <a class="card-link" href="#/memos">全部随记${icon('arrow-right', 14)}</a>
           </div>
           <form id="today-memo-form">
             <textarea class="textarea" name="content" rows="3" placeholder="记录此刻的想法，支持 #标签" maxlength="50000"></textarea>
             <div class="form-foot">
               <span class="hint">Ctrl + Enter 快速保存</span>
-              <button type="submit" class="btn btn-primary btn-sm">${icon('plus', 15)}保存备忘</button>
+              <button type="submit" class="btn btn-primary btn-sm">${icon('plus', 15)}保存随记</button>
             </div>
           </form>
         </section>
@@ -215,8 +215,8 @@ export async function render(container) {
     <section class="card recent-memos-card">
       <div class="card-head">
         <div>
-          <h3>最近备忘</h3>
-          <p>翻一翻最近记录的想法</p>
+          <h3>最近随记</h3>
+          <p>翻一翻最近写下的片段</p>
         </div>
         <a class="card-link" href="#/memos">查看全部${icon('arrow-right', 14)}</a>
       </div>
@@ -227,10 +227,10 @@ export async function render(container) {
                 (memo) => `
               <a class="recent-memo" href="#/memos?memo=${memo.id}">
                 <div class="recent-memo-top">
-                  <span>${relativeTime(memo.createdAt)}</span>
+                  <span>${formatDateTime(memo.createdAt)}</span>
                   ${memo.pinned ? `<span class="pin-mark">${icon('pin', 13)}置顶</span>` : ''}
                 </div>
-                <p>${esc(plainTextPreview(memo.content, 90)) || '空白备忘'}</p>
+                <p>${esc(plainTextPreview(memo.content, 90)) || '空白随记'}</p>
                 ${
                   memo.tags.length
                     ? `<div class="tag-row">${memo.tags
@@ -242,7 +242,7 @@ export async function render(container) {
               </a>`
               )
               .join('')}</div>`
-          : `<div class="mini-empty">${icon('memo', 22)}<span>还没有备忘，写下第一条吧。</span></div>`
+          : `<div class="mini-empty">${icon('memo', 22)}<span>还没有随记，写下第一条吧。</span></div>`
       }
     </section>
   `;
@@ -323,7 +323,7 @@ export async function render(container) {
     }
     try {
       await api.post('/api/memos', { content });
-      toast('备忘已保存', 'success');
+      toast('随记已保存', 'success');
       refresh();
     } catch (error) {
       toast(error.message, 'error');

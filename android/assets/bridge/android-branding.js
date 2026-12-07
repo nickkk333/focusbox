@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.2.0';
+  var VERSION = '1.2.1';
 
   function patchSidebar() {
     var meta = document.querySelector('.sidebar-meta');
@@ -29,11 +29,12 @@
     var desc = about.querySelector('.about-desc');
     if (desc) {
       desc.textContent =
-        '一个把备忘录、番茄钟与任务清单放在一起的离线效率工具。所有数据只保存在这台手机上，换机或重装前请先导出备份。';
+        '一个把随记、番茄钟与任务清单放在一起的离线效率工具。所有数据只保存在这台手机上，换机或重装前请先导出备份。';
     }
 
     about.querySelectorAll('.about-tags .tag').forEach(function (tag) {
       if (tag.textContent.indexOf('Docker') >= 0) tag.textContent = '数据仅存本机';
+      else if (tag.textContent.indexOf('备忘') >= 0) tag.textContent = '随记';
     });
 
     about.querySelectorAll('.about-links div').forEach(function (block) {

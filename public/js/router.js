@@ -24,8 +24,8 @@ const ROUTES = {
     view: pomodoroView,
   },
   memos: {
-    title: '备忘',
-    subtitle: '随手记下灵感，不让想法溜走',
+    title: '随记',
+    subtitle: '随手记下当下，按日期回看每一段时光',
     view: memosView,
   },
   stats: {

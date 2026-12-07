@@ -182,7 +182,7 @@ export async function render(container) {
           <div class="data-action-row">
             <div>
               <strong>导出备份</strong>
-              <p>将所有任务、备忘、专注记录与设置导出为 JSON 文件。</p>
+              <p>将所有任务、随记、专注记录与设置导出为 JSON 文件。</p>
             </div>
             <a class="btn btn-soft" href="/api/data/export" download>${icon('download', 16)}导出</a>
           </div>
@@ -197,7 +197,7 @@ export async function render(container) {
           <div class="data-action-row danger-row">
             <div>
               <strong>恢复初始状态</strong>
-              <p>删除全部任务、备忘与专注记录，并恢复默认示例内容。</p>
+              <p>删除全部任务、随记与专注记录，并恢复默认示例内容。</p>
             </div>
             <button type="button" class="btn btn-danger-ghost" data-action="reset">${icon('trash', 16)}清空数据</button>
           </div>
@@ -217,10 +217,10 @@ export async function render(container) {
           </div>
         </div>
         <p class="about-desc">
-          一个把备忘录、番茄钟与任务清单放在一起的自托管效率工具。从记下想法，到专注完成，再到回顾积累，所有数据都掌握在你自己手里。
+          一个把随记、番茄钟与任务清单放在一起的自托管效率工具。从记下想法，到专注完成，再到回顾积累，所有数据都掌握在你自己手里。
         </p>
         <div class="about-tags">
-          <span class="tag">备忘录</span>
+          <span class="tag">随记</span>
           <span class="tag">番茄钟</span>
           <span class="tag">任务管理</span>
           <span class="tag">时间统计</span>
@@ -402,18 +402,18 @@ export async function render(container) {
         throw new Error('文件不是合法的 JSON 备份');
       }
       if (!payload || (!Array.isArray(payload.tasks) && !Array.isArray(payload.memos))) {
-        throw new Error('备份文件缺少任务或备忘数据');
+        throw new Error('备份文件缺少任务或随记数据');
       }
       const confirmed = await confirmDialog({
         title: '导入备份',
-        message: '导入会覆盖当前的全部任务、备忘、专注记录与设置，确定继续吗？',
+        message: '导入会覆盖当前的全部任务、随记、专注记录与设置，确定继续吗？',
         confirmText: '确认导入',
         danger: true,
       });
       if (!confirmed) return;
       const result = await api.post('/api/data/import', payload);
       toast(
-        `导入成功：${result.counts?.tasks || 0} 个任务、${result.counts?.memos || 0} 条备忘`,
+        `导入成功：${result.counts?.tasks || 0} 个任务、${result.counts?.memos || 0} 条随记`,
         'success',
         4000
       );
@@ -426,7 +426,7 @@ export async function render(container) {
   container.querySelector('[data-action="reset"]').addEventListener('click', async () => {
     const confirmed = await confirmDialog({
       title: '恢复初始状态',
-      message: '这会删除全部任务、备忘、专注记录和设置，并恢复默认的示例内容。此操作无法撤销，请确认已完成备份。',
+      message: '这会删除全部任务、随记、专注记录和设置，并恢复默认的示例内容。此操作无法撤销，请确认已完成备份。',
       confirmText: '清空并恢复',
       danger: true,
     });

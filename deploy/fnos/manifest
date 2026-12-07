@@ -3,7 +3,7 @@
 appname=focusbox
 version=1.0.9
 display_name=专注盒子
-desc=集备忘录、番茄钟与任务清单于一体的自托管效率工具，数据保存在本地 SQLite。
+desc=集随记、番茄钟与任务清单于一体的自托管效率工具，数据保存在本地 SQLite。
 source=thirdparty
 platform=all
 maintainer=FocusBox

@@ -11,7 +11,7 @@ export function render(container) {
         <div class="auth-brand">
           <span class="auth-logo">${LOGO_SVG}</span>
           <h1>专注盒子</h1>
-          <p>登录后继续整理你的备忘录与清单</p>
+          <p>登录后继续整理你的随记与清单</p>
         </div>
         <form id="login-form" class="form-stack" novalidate>
           <label class="field">

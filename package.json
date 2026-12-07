@@ -2,7 +2,7 @@
   "name": "focusbox",
   "version": "1.0.9",
   "private": true,
-  "description": "专注盒子 —— 集备忘录、番茄钟与任务管理于一体的自托管效率工具",
+  "description": "专注盒子 —— 集随记、番茄钟与任务管理于一体的自托管效率工具",
   "main": "server/index.js",
   "scripts": {
     "start": "node server/index.js",

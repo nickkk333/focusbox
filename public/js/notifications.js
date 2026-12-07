@@ -9,6 +9,7 @@ const KIND_META = {
   checkin: { icon: 'repeat', label: '打卡' },
   digest: { icon: 'today', label: '汇总' },
   pomodoro: { icon: 'timer', label: '番茄' },
+  memo: { icon: 'memo', label: '随记' },
   system: { icon: 'bell', label: '提醒' },
 };
 

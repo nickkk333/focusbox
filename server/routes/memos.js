@@ -66,7 +66,7 @@ router.get('/', (req, res) => {
 
 router.post('/', (req, res) => {
   const content = asText(req.body?.content, { max: 50000 }).trim();
-  if (!content) throw httpError(400, '备忘内容不能为空');
+  if (!content) throw httpError(400, '随记内容不能为空');
   const tags = extractTags(content);
   const now = nowIso();
   const info = db
@@ -81,10 +81,10 @@ router.post('/', (req, res) => {
 router.patch('/:id', (req, res) => {
   const id = parseId(req.params.id);
   const memo = db.prepare('SELECT * FROM memos WHERE id = ?').get(id);
-  if (!memo) throw httpError(404, '备忘不存在');
+  if (!memo) throw httpError(404, '随记不存在');
 
   const content = req.body?.content === undefined ? memo.content : asText(req.body.content, { max: 50000 }).trim();
-  if (!content) throw httpError(400, '备忘内容不能为空');
+  if (!content) throw httpError(400, '随记内容不能为空');
   const tags = req.body?.content === undefined ? memo.tags : JSON.stringify(extractTags(content));
   const pinned = req.body?.pinned === undefined ? memo.pinned : req.body.pinned ? 1 : 0;
   const archived = req.body?.archived === undefined ? memo.archived : req.body.archived ? 1 : 0;
@@ -104,7 +104,7 @@ router.patch('/:id', (req, res) => {
 router.delete('/:id', (req, res) => {
   const id = parseId(req.params.id);
   const memo = db.prepare('SELECT id FROM memos WHERE id = ?').get(id);
-  if (!memo) throw httpError(404, '备忘不存在');
+  if (!memo) throw httpError(404, '随记不存在');
   db.prepare('DELETE FROM memos WHERE id = ?').run(id);
   res.json({ ok: true });
 });

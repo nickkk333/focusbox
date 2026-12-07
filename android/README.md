@@ -2,7 +2,8 @@
 
 完全离线的 Android 客户端：网页版界面与数据层都打包在 APK 内，安装后直接使用，不需要服务器、不需要填写地址、不需要登录，也不会与其他设备同步。
 
-- 任务、番茄钟、备忘、统计、设置与提醒全部可用。
+- 任务、番茄钟、随记、统计、设置与提醒全部可用。
+- 随记支持精确到分钟的时间、按月归档日历、完成任务自动随记，以及 23:00 未写随记提醒。
 - 数据保存在手机本机的 WebView `localStorage` 中，只有这台手机能看到。
 - 备份导出通过系统「保存到」窗口保存为 JSON，导入使用系统文件选择器。
 - 卸载应用会删除本机数据，请先导出备份。
@@ -18,8 +19,8 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 输出：
 
 ```text
-release/focusbox-android-1.2.0.apk
-release/focusbox-android-1.2.0.apk.sha256
+release/focusbox-android-1.2.1.apk
+release/focusbox-android-1.2.1.apk.sha256
 ```
 
 脚本会自动使用 `.tools/jdk` 与 `.tools/android-sdk`，也支持通过 `JAVA_HOME`、`ANDROID_SDK_ROOT` 指定。签名沿用仓库内的 `keystore/focusbox.jks`，因此可以覆盖安装旧版本。

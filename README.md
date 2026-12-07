@@ -1,12 +1,12 @@
 # 专注盒子 FocusBox
 
-一个把 **备忘录**、**番茄钟** 与 **任务清单** 放在一起的中文自托管效率工具。它参考了 [Pomotroid](https://github.com/Splode/pomotroid)、[Memos](https://github.com/usememos/memos) 与 [Super Productivity](https://github.com/super-productivity/super-productivity) 的核心体验，适合部署在自己的电脑、NAS 或家庭服务器上。
+一个把 **随记**、**番茄钟** 与 **任务清单** 放在一起的中文自托管效率工具。它参考了 [Pomotroid](https://github.com/Splode/pomotroid)、[Memos](https://github.com/usememos/memos) 与 [Super Productivity](https://github.com/super-productivity/super-productivity) 的核心体验，适合部署在自己的电脑、NAS 或家庭服务器上。
 
 所有数据保存在本地 SQLite 数据库中，不依赖外部服务、CDN 或云账号。界面与提示语均为简体中文。
 
 ![专注盒子界面预览](docs/screenshot.png)
 
-> 上图使用示例数据展示，首次启动时只会包含三个默认项目与一条欢迎备忘。
+> 上图使用示例数据展示，首次启动时只会包含三个默认项目与一条欢迎随记。
 
 ## 功能特性
 
@@ -14,8 +14,8 @@
 - 今日专注时长、完成番茄数、完成任务数、连续专注天数与逾期任务概览
 - 当前日期落在「开始日期～截止日期」区间内的任务会显示在今日，可快速勾选完成或直接开始专注
 - 快速添加今日任务
-- 随手记备忘，支持 `Ctrl + Enter` 快捷保存
-- 最近备忘预览与置顶标记
+- 随手写随记，支持 `Ctrl + Enter` 快捷保存
+- 最近随记预览与置顶标记
 
 ### 任务清单
 - 支持「单次任务」与「每日打卡任务」：单次任务完成后结束，每日打卡任务在开始～结束日期之间每天出现
@@ -45,18 +45,22 @@
 - 外部推送：Bark、ntfy、Server酱、企业微信群机器人、钉钉群机器人、飞书群机器人、自定义 Webhook
 - 提醒时间、时区与推送渠道均可在「设置 → 消息提醒」中调整
 
-### 备忘
+### 随记
 - Markdown 渲染：标题、加粗、斜体、删除线、高亮、行内代码、代码块、引用、列表、任务列表、链接
 - `#标签` 自动提取与聚合
 - 搜索、按标签筛选、置顶、归档、编辑与删除
-- 首页最近备忘直达编辑
+- 每条随记显示精确到分钟的日期与时间
+- 归档页提供按月日历：有记录的日期右上角带标识，默认按日期倒序展示全部随记，点击日期只看当天
+- 完成任务时自动写入当天随记，记录任务名称与该任务的专注时长
+- 当天 23:00 前没有写随记时，应用会在 23:00 发出提醒
+- 首页最近随记直达编辑
 
 ### 统计
 - 最近 7 / 30 / 90 天专注趋势
 - 专注热力图
 - 任务完成概览
 - 项目时间分布
-- 日均专注、最佳一天、活跃天数、新增备忘等洞察
+- 日均专注、最佳一天、活跃天数、新增随记等洞察
 
 ### 设置与数据
 - 主题：浅色 / 深色 / 跟随系统
@@ -69,7 +73,7 @@
 
 ## 安卓客户端
 
-`release/focusbox-android-1.2.0.apk` 是 Android 7.0+ 的**完全离线**客户端。安装后直接使用，不需要服务器地址、不需要登录，也不会与其他设备同步；任务、番茄钟、备忘、统计、提醒与设置都可用，数据只保存在这台手机上。换机前请在「设置」页导出备份，再用系统文件选择器导入。
+`release/focusbox-android-1.2.1.apk` 是 Android 7.0+ 的**完全离线**客户端。安装后直接使用，不需要服务器地址、不需要登录，也不会与其他设备同步；任务、番茄钟、随记、统计、提醒与设置都可用，数据只保存在这台手机上。随记归档日历、完成任务自动随记与 23:00 随记提醒均在本地生效。换机前请在「设置」页导出备份，再用系统文件选择器导入。
 
 构建方式与使用说明见 [`android/README.md`](android/README.md)。
 
@@ -235,7 +239,7 @@ sudo chown -R 1000:1000 ./data
 
 进入「设置 → 数据管理」：
 
-- **导出**：下载包含项目、任务、子任务、时间记录、备忘、番茄记录与设置的 JSON 文件
+- **导出**：下载包含项目、任务、子任务、时间记录、随记、番茄记录与设置的 JSON 文件
 - **导入**：覆盖现有数据并从备份恢复
 - **清空数据**：删除全部数据并恢复初始示例内容
 
@@ -273,7 +277,7 @@ sudo chown -R 1000:1000 ./data
 │   └── routes/
 │       ├── projects.js       # 项目
 │       ├── tasks.js          # 任务、子任务、时间记录
-│       ├── memos.js          # 备忘与标签
+│       ├── memos.js          # 随记与标签
 │       ├── sessions.js       # 番茄记录、统计、徽标
 │       ├── settings.js       # 设置
 │       ├── notifications.js  # 消息列表、已读与测试推送
@@ -294,7 +298,7 @@ sudo chown -R 1000:1000 ./data
         ├── components.js     # 弹窗、抽屉、Toast 等
         ├── api.js
         ├── utils.js
-        └── views/            # 今日、任务、番茄钟、备忘、统计、设置
+        └── views/            # 今日、任务、番茄钟、随记、统计、设置
 ```
 
 ## API 概览
@@ -317,9 +321,9 @@ sudo chown -R 1000:1000 ./data
 | PATCH / DELETE | `/api/tasks/subtasks/:id` | 修改标题或完成状态 / 删除子任务 |
 | POST | `/api/tasks/:id/time` | 手动记录投入时间 |
 | DELETE | `/api/tasks/time/:id` | 删除时间记录 |
-| GET / POST | `/api/memos` | 备忘列表 / 新建备忘 |
+| GET / POST | `/api/memos` | 随记列表 / 新建随记 |
 | GET | `/api/memos/tags` | 标签聚合 |
-| PATCH / DELETE | `/api/memos/:id` | 更新 / 删除备忘 |
+| PATCH / DELETE | `/api/memos/:id` | 更新 / 删除随记 |
 | GET / POST | `/api/sessions` | 番茄记录列表 / 新建记录 |
 | DELETE | `/api/sessions/:id` | 删除番茄记录 |
 | GET | `/api/stats` | 统计，支持 `days`、`date`、`tzOffset` |

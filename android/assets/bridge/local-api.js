@@ -11,7 +11,7 @@
 const STORAGE_KEY = 'focusbox.local.v2';
 const NOTIFICATIONS_KEY = 'focusbox.local.notifications.v2';
 // 与 package.json / MainActivity 的发布版本一致；离线 APK 没有运行时配置文件，故内置常量。
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const PALETTE = ['#ef5b4c', '#f59e0b', '#2f9e79', '#4c7bf4', '#8b5cf6', '#ec4899', '#14b8a6', '#64748b'];
 const MODES = ['focus', 'short', 'long'];
 const TASK_TYPES = ['single', 'daily'];
@@ -34,6 +34,8 @@ const SETTINGS_DEFAULTS = Object.freeze({
   dailyCheckinTime: '09:00',
   dailyDigestEnabled: true,
   dailyDigestTime: '21:00',
+  memoReminderEnabled: true,
+  memoReminderTime: '23:00',
   pomodoroRemindersEnabled: true,
   reminderTimezone: 'Asia/Shanghai',
   webhookEnabled: false,
@@ -45,14 +47,14 @@ const WEBHOOK_TYPES = ['generic', 'bark', 'ntfy', 'serverchan', 'wecom', 'dingta
 
 const WELCOME_MEMO = `# 欢迎使用专注盒子
 
-这里把 **备忘录**、**番茄钟** 和 **任务清单** 放在了一起，帮你从「记下来」到「专注完成」一步到位。
+这里把 **随记**、**番茄钟** 和 **任务清单** 放在了一起，帮你从「记下来」到「专注完成」一步到位。
 
 ## 快速上手
 1. 在「任务」页新建今天要做的事，设置优先级与预计时长。
 2. 到「番茄钟」页选择任务，开始一个 25 分钟的专注。
-3. 灵感闪现时，去「备忘」页随手记录，支持 Markdown 与 #标签。
+3. 灵感闪现时，去「随记」页随手记录，支持 Markdown 与 #标签。
 
-> 小提示：番茄钟完成后会自动记录专注时长，并同步到任务和统计中。
+> 小提示：番茄钟完成后会自动记录专注时长，并同步到任务和统计中；任务完成时也会自动写入当天随记。
 
 #使用指南 #专注`;
 
@@ -160,6 +162,7 @@ function normalizeSettings(input, base) {
     if ('taskRemindersEnabled' in input) next.taskRemindersEnabled = Boolean(input.taskRemindersEnabled);
     if ('dailyCheckinEnabled' in input) next.dailyCheckinEnabled = Boolean(input.dailyCheckinEnabled);
     if ('dailyDigestEnabled' in input) next.dailyDigestEnabled = Boolean(input.dailyDigestEnabled);
+    if ('memoReminderEnabled' in input) next.memoReminderEnabled = Boolean(input.memoReminderEnabled);
     if ('pomodoroRemindersEnabled' in input) {
       next.pomodoroRemindersEnabled = Boolean(input.pomodoroRemindersEnabled);
     }
@@ -172,6 +175,9 @@ function normalizeSettings(input, base) {
     }
     if ('dailyDigestTime' in input) {
       next.dailyDigestTime = normalizeTime(input.dailyDigestTime, current.dailyDigestTime);
+    }
+    if ('memoReminderTime' in input) {
+      next.memoReminderTime = normalizeTime(input.memoReminderTime, current.memoReminderTime);
     }
     if ('reminderTimezone' in input) {
       next.reminderTimezone = normalizeTimezone(input.reminderTimezone, current.reminderTimezone);
@@ -640,6 +646,25 @@ export function createLocalApi({
     });
   }
 
+  function generateMemoReminder(date, timeZone) {
+    const dedupeKey = `memo-reminder:${date}`;
+    if (state.notifications.some((item) => item.dedupeKey === dedupeKey)) return;
+
+    const { startIso, endIso } = zonedDayRange(date, timeZone);
+    const hasMemo = state.memos.some(
+      (memo) => memo.createdAt >= startIso && memo.createdAt < endIso
+    );
+    if (hasMemo) return;
+
+    addNotification({
+      kind: 'memo',
+      title: '今天还没有写随记',
+      body: '睡前花一分钟，记下今天的一点想法、一件事或一个心情吧。',
+      link: '#/memos',
+      dedupeKey,
+    });
+  }
+
   function checkTimerReminder() {
     if (!timerReminder) return;
     if (new Date(timerReminder.endAt).getTime() > Date.now()) return;
@@ -660,6 +685,9 @@ export function createLocalApi({
     }
     if (settings.dailyDigestEnabled && withinWindow(current.time, settings.dailyDigestTime)) {
       generateDailyDigestReminder(current.date, timeZone);
+    }
+    if (settings.memoReminderEnabled && withinWindow(current.time, settings.memoReminderTime)) {
+      generateMemoReminder(current.date, timeZone);
     }
   }
 
@@ -1204,7 +1232,9 @@ export function createLocalApi({
     if (finalStart && finalDue && finalStart > finalDue) throw httpError(400, '开始日期不能晚于截止日期');
     if (task.taskType === 'daily' && !finalDue) throw httpError(400, '每日打卡任务需要设置结束日期');
     updates.updatedAt = nowIso();
+    const wasDone = task.status === 'done';
     Object.assign(task, updates);
+    if (updates.status === 'done' && !wasDone) recordTaskCompletionMemo(task);
     // 调整每日打卡任务时间段后，清掉落在区间外的打卡记录。
     if (task.taskType === 'daily' && ('startDate' in updates || 'dueDate' in updates)) {
       if (finalStart) state.checkins = state.checkins.filter((c) => !(c.taskId === id && c.date < finalStart));
@@ -1231,6 +1261,7 @@ export function createLocalApi({
       const checked = !existing;
       if (existing) state.checkins = state.checkins.filter((c) => c.id !== existing.id);
       else state.checkins.push({ id: nextId(state.checkins), taskId: id, date, createdAt: nowIso() });
+      if (checked && date === localDateKey(nowDate())) recordTaskCompletionMemo(task, { daily: true });
       touchTask(id);
       const checkins = state.checkins.filter((c) => c.taskId === id).map((c) => c.date).sort();
       persist();
@@ -1245,6 +1276,7 @@ export function createLocalApi({
     task.status = status;
     task.completedAt = status === 'done' ? nowIso() : null;
     task.updatedAt = nowIso();
+    if (status === 'done') recordTaskCompletionMemo(task);
     persist();
     return { task: mapTask(task) };
   }
@@ -1324,6 +1356,47 @@ export function createLocalApi({
 
   /* ---------- memos ---------- */
 
+  function formatFocusText(seconds) {
+    const minutes = Math.round((Number(seconds) || 0) / 60);
+    if (minutes < 60) return `${minutes} 分钟`;
+    const hours = Math.floor(minutes / 60);
+    const rest = minutes % 60;
+    return rest ? `${hours} 小时 ${rest} 分` : `${hours} 小时`;
+  }
+
+  function taskFocusSeconds(taskId) {
+    return state.sessions
+      .filter((session) => session.taskId === taskId && session.mode === 'focus' && session.completed === true)
+      .reduce((sum, session) => sum + (Number(session.durationSeconds) || 0), 0);
+  }
+
+  function addAutoMemo(content) {
+    const text = asText(content, { max: 50000 }).trim();
+    if (!text) return;
+    const now = nowIso();
+    state.memos.push({
+      id: nextId(state.memos),
+      content: text,
+      tags: extractTags(text),
+      pinned: false,
+      archived: false,
+      createdAt: now,
+      updatedAt: now,
+    });
+  }
+
+  function localDateKey(date) {
+    const value = date instanceof Date ? date : new Date(date);
+    const pad = (number) => String(number).padStart(2, '0');
+    return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
+  }
+
+  // 任务完成时自动写入一条随记，内容包含任务名称与专注时长。
+  function recordTaskCompletionMemo(task, { daily = false } = {}) {
+    const seconds = taskFocusSeconds(task.id);
+    addAutoMemo(`${daily ? '完成每日任务' : '完成任务'}「${task.title}」，专注时长 ${formatFocusText(seconds)}。`);
+  }
+
   function listMemos(q) {
     let archivedFilter;
     if (q.archived === '1') archivedFilter = true;
@@ -1358,7 +1431,7 @@ export function createLocalApi({
 
   function createMemo(body) {
     const content = asText(body.content, { max: 50000 }).trim();
-    if (!content) throw httpError(400, '备忘内容不能为空');
+    if (!content) throw httpError(400, '随记内容不能为空');
     const tags = extractTags(content);
     const now = nowIso();
     const memo = {
@@ -1378,9 +1451,9 @@ export function createLocalApi({
   function patchMemo(idParam, body) {
     const id = parseId(idParam);
     const memo = state.memos.find((m) => m.id === id);
-    if (!memo) throw httpError(404, '备忘不存在');
+    if (!memo) throw httpError(404, '随记不存在');
     const content = body.content === undefined ? memo.content : asText(body.content, { max: 50000 }).trim();
-    if (!content) throw httpError(400, '备忘内容不能为空');
+    if (!content) throw httpError(400, '随记内容不能为空');
     const tags = body.content === undefined ? memo.tags : extractTags(content);
     const pinned = body.pinned === undefined ? memo.pinned : Boolean(body.pinned);
     const archived = body.archived === undefined ? memo.archived : Boolean(body.archived);
@@ -1396,7 +1469,7 @@ export function createLocalApi({
   function deleteMemo(idParam) {
     const id = parseId(idParam);
     const memo = state.memos.find((m) => m.id === id);
-    if (!memo) throw httpError(404, '备忘不存在');
+    if (!memo) throw httpError(404, '随记不存在');
     state.memos = state.memos.filter((m) => m.id !== id);
     persist();
     return { ok: true };

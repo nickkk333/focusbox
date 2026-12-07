@@ -271,7 +271,7 @@ export async function render(container) {
           </div>
           <div class="insight-row">
             <span class="insight-icon">${icon('memo', 16)}</span>
-            <div><span>新增备忘</span><strong>${totals.createdMemos || 0} 条</strong></div>
+            <div><span>新增随记</span><strong>${totals.createdMemos || 0} 条</strong></div>
           </div>
         </div>
       </section>

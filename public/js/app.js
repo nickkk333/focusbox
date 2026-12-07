@@ -15,13 +15,13 @@ const NAV_SECTIONS = [
     items: [
       { route: 'today', label: '今日', icon: 'today' },
       { route: 'tasks', label: '任务', icon: 'tasks', badge: 'today' },
+      { route: 'memos', label: '随记', icon: 'memo' },
     ],
   },
   {
     label: '工具',
     items: [
       { route: 'pomodoro', label: '番茄钟', icon: 'timer' },
-      { route: 'memos', label: '备忘', icon: 'memo', badge: 'memos' },
       { route: 'stats', label: '统计', icon: 'stats' },
     ],
   },
@@ -80,7 +80,7 @@ function shellHtml() {
           <span class="brand-logo">${LOGO_SVG}</span>
           <span class="brand-text">
             <strong>专注盒子</strong>
-            <small>备忘 · 番茄 · 清单</small>
+            <small>随记 · 番茄 · 清单</small>
           </span>
         </a>
         <nav class="nav">${navHtml()}</nav>
@@ -214,7 +214,6 @@ function updateBadges() {
     });
   };
   setBadge('today', badges.todayTasks);
-  setBadge('memos', badges.memos);
 
   const pill = document.getElementById('focus-pill');
   if (pill) {
