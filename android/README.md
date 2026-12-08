@@ -3,7 +3,8 @@
 完全离线的 Android 客户端：网页版界面与数据层都打包在 APK 内，安装后直接使用，不需要服务器、不需要填写地址、不需要登录，也不会与其他设备同步。
 
 - 任务、番茄钟、随记、统计、设置与提醒全部可用。
-- 随记支持精确到分钟的时间、按月归档日历、完成任务自动随记，以及 23:00 未写随记提醒。
+- 随记支持精确到分钟的时间、按月归档日历、完成任务自动随记，以及每日随记提醒（默认 23:00，可在设置中调整）。
+- 提醒只保存在应用内的消息铃铛中，不会推送到任何外部服务。
 - 随记可添加图片 / 视频，也可直接调用系统相机拍照、录像；图片会自动压缩，视频限制在 50MB 内。
 - 媒体二进制保存在 WebView 的 IndexedDB 中，随记文字与本地数据仍在 `localStorage`。
 - 备份导出通过系统「保存到」窗口保存为 JSON（包含图片视频的 data URL），导入使用系统文件选择器。
@@ -20,8 +21,8 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 输出：
 
 ```text
-release/focusbox-android-1.3.1.apk
-release/focusbox-android-1.3.1.apk.sha256
+release/focusbox-android-1.3.2.apk
+release/focusbox-android-1.3.2.apk.sha256
 ```
 
 脚本会自动使用 `.tools/jdk` 与 `.tools/android-sdk`，也支持通过 `JAVA_HOME`、`ANDROID_SDK_ROOT` 指定。签名沿用仓库内的 `keystore/focusbox.jks`，因此可以覆盖安装旧版本。

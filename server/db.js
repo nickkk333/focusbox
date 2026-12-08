@@ -179,14 +179,11 @@ const SETTINGS_DEFAULTS = Object.freeze({
   dailyCheckinTime: '09:00',
   dailyDigestEnabled: true,
   dailyDigestTime: '21:00',
+  memoReminderEnabled: true,
+  memoReminderTime: '23:00',
   pomodoroRemindersEnabled: true,
   reminderTimezone: 'Asia/Shanghai',
-  webhookEnabled: false,
-  webhookType: 'generic',
-  webhookUrl: '',
 });
-
-const WEBHOOK_TYPES = Object.freeze(['generic', 'bark', 'ntfy', 'serverchan', 'wecom', 'dingtalk', 'feishu']);
 
 function nowIso() {
   return new Date().toISOString();
@@ -230,12 +227,6 @@ function normalizeTimezone(value, fallback) {
   }
 }
 
-function normalizeWebhookUrl(value, fallback) {
-  const text = String(value ?? '').trim().slice(0, 1000);
-  if (!text) return '';
-  return /^https?:\/\//i.test(text) ? text : fallback;
-}
-
 function readSettings() {
   const rows = db.prepare('SELECT key, value FROM settings').all();
   const settings = { ...SETTINGS_DEFAULTS };
@@ -269,10 +260,10 @@ function normalizeSettings(input, base) {
     if ('taskRemindersEnabled' in input) next.taskRemindersEnabled = Boolean(input.taskRemindersEnabled);
     if ('dailyCheckinEnabled' in input) next.dailyCheckinEnabled = Boolean(input.dailyCheckinEnabled);
     if ('dailyDigestEnabled' in input) next.dailyDigestEnabled = Boolean(input.dailyDigestEnabled);
+    if ('memoReminderEnabled' in input) next.memoReminderEnabled = Boolean(input.memoReminderEnabled);
     if ('pomodoroRemindersEnabled' in input) {
       next.pomodoroRemindersEnabled = Boolean(input.pomodoroRemindersEnabled);
     }
-    if ('webhookEnabled' in input) next.webhookEnabled = Boolean(input.webhookEnabled);
     if ('taskReminderTime' in input) {
       next.taskReminderTime = normalizeTime(input.taskReminderTime, current.taskReminderTime);
     }
@@ -282,14 +273,11 @@ function normalizeSettings(input, base) {
     if ('dailyDigestTime' in input) {
       next.dailyDigestTime = normalizeTime(input.dailyDigestTime, current.dailyDigestTime);
     }
+    if ('memoReminderTime' in input) {
+      next.memoReminderTime = normalizeTime(input.memoReminderTime, current.memoReminderTime);
+    }
     if ('reminderTimezone' in input) {
       next.reminderTimezone = normalizeTimezone(input.reminderTimezone, current.reminderTimezone);
-    }
-    if ('webhookType' in input && WEBHOOK_TYPES.includes(input.webhookType)) {
-      next.webhookType = input.webhookType;
-    }
-    if ('webhookUrl' in input) {
-      next.webhookUrl = normalizeWebhookUrl(input.webhookUrl, current.webhookUrl);
     }
   }
   return next;
@@ -323,7 +311,6 @@ module.exports = {
   DB_FILE,
   DATA_DIR,
   SETTINGS_DEFAULTS,
-  WEBHOOK_TYPES,
   nowIso,
   transaction,
   clampInt,

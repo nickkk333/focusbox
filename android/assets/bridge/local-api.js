@@ -11,7 +11,7 @@
 const STORAGE_KEY = 'focusbox.local.v2';
 const NOTIFICATIONS_KEY = 'focusbox.local.notifications.v2';
 // 与 package.json / MainActivity 的发布版本一致；离线 APK 没有运行时配置文件，故内置常量。
-const VERSION = '1.3.1';
+const VERSION = '1.3.2';
 const PALETTE = ['#ef5b4c', '#f59e0b', '#2f9e79', '#4c7bf4', '#8b5cf6', '#ec4899', '#14b8a6', '#64748b'];
 const MODES = ['focus', 'short', 'long'];
 const TASK_TYPES = ['single', 'daily'];
@@ -38,12 +38,7 @@ const SETTINGS_DEFAULTS = Object.freeze({
   memoReminderTime: '23:00',
   pomodoroRemindersEnabled: true,
   reminderTimezone: 'Asia/Shanghai',
-  webhookEnabled: false,
-  webhookType: 'generic',
-  webhookUrl: '',
 });
-
-const WEBHOOK_TYPES = ['generic', 'bark', 'ntfy', 'serverchan', 'wecom', 'dingtalk', 'feishu'];
 
 const WELCOME_MEMO = `# 欢迎使用专注盒子
 
@@ -169,12 +164,6 @@ function normalizeTimezone(value, fallback) {
   }
 }
 
-function normalizeWebhookUrl(value, fallback) {
-  const text = String(value ?? '').trim().slice(0, 1000);
-  if (!text) return '';
-  return /^https?:\/\//i.test(text) ? text : fallback;
-}
-
 function normalizeSettings(input, base) {
   const current = { ...SETTINGS_DEFAULTS, ...(base || {}) };
   const next = { ...current };
@@ -197,7 +186,6 @@ function normalizeSettings(input, base) {
     if ('pomodoroRemindersEnabled' in input) {
       next.pomodoroRemindersEnabled = Boolean(input.pomodoroRemindersEnabled);
     }
-    if ('webhookEnabled' in input) next.webhookEnabled = Boolean(input.webhookEnabled);
     if ('taskReminderTime' in input) {
       next.taskReminderTime = normalizeTime(input.taskReminderTime, current.taskReminderTime);
     }
@@ -212,12 +200,6 @@ function normalizeSettings(input, base) {
     }
     if ('reminderTimezone' in input) {
       next.reminderTimezone = normalizeTimezone(input.reminderTimezone, current.reminderTimezone);
-    }
-    if ('webhookType' in input && WEBHOOK_TYPES.includes(input.webhookType)) {
-      next.webhookType = input.webhookType;
-    }
-    if ('webhookUrl' in input) {
-      next.webhookUrl = normalizeWebhookUrl(input.webhookUrl, current.webhookUrl);
     }
   }
   return next;
@@ -744,8 +726,6 @@ export function createLocalApi({
     return {
       ok: true,
       notification: result.notification,
-      webhook: { skipped: true, ok: false },
-      webhookEnabled: false,
     };
   }
 

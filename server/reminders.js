@@ -207,6 +207,25 @@ async function dailyDigestReminder(date, timeZone) {
   });
 }
 
+async function memoReminder(date, timeZone) {
+  const dedupeKey = `memo-reminder:${date}`;
+  if (hasNotification(dedupeKey)) return;
+
+  const { startIso, endIso } = zonedDayRange(date, timeZone);
+  const hasMemo = db
+    .prepare('SELECT 1 FROM memos WHERE created_at >= ? AND created_at < ? LIMIT 1')
+    .get(startIso, endIso);
+  if (hasMemo) return;
+
+  await notify({
+    kind: 'memo',
+    title: '今天还没有写随记',
+    body: '睡前花一分钟，记下今天的一点想法、一件事或一个心情吧。',
+    link: '#/memos',
+    dedupeKey,
+  });
+}
+
 async function runScheduledReminders() {
   const settings = readSettings();
   if (!settings.remindersEnabled) return;
@@ -223,6 +242,9 @@ async function runScheduledReminders() {
   }
   if (settings.dailyDigestEnabled && withinWindow(now.time, settings.dailyDigestTime)) {
     jobs.push(dailyDigestReminder(now.date, timeZone));
+  }
+  if (settings.memoReminderEnabled && withinWindow(now.time, settings.memoReminderTime)) {
+    jobs.push(memoReminder(now.date, timeZone));
   }
 
   await Promise.all(jobs);

@@ -117,7 +117,7 @@ function shellHtml() {
                   <button type="button" class="notif-readall" id="notif-readall">全部已读</button>
                 </div>
                 <div class="notif-list" id="notif-list"></div>
-                <div class="notif-foot">服务端定时提醒，可在设置中配置外部推送渠道</div>
+                <div class="notif-foot">服务端定时提醒，可在设置中调整提醒开关与时间</div>
               </div>
             </div>
             <button type="button" class="btn btn-icon btn-ghost" id="theme-btn" aria-label="切换主题"></button>

@@ -1,7 +1,7 @@
 'use strict';
 
 const express = require('express');
-const { db, readSettings } = require('../db');
+const { db } = require('../db');
 const { httpError, asInt, parseId } = require('../utils');
 const { mapNotification, unreadCount, markAllRead } = require('../notify');
 const {
@@ -37,12 +37,9 @@ router.post('/read-all', (req, res) => {
 
 router.post('/test', async (req, res) => {
   const result = await sendTestNotification();
-  const settings = readSettings();
   res.json({
     ok: true,
     notification: result.notification,
-    webhook: result.webhook,
-    webhookEnabled: settings.webhookEnabled,
   });
 });
 
