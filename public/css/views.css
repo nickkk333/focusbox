@@ -692,7 +692,7 @@
 .memo-media-tools {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   gap: 4px;
 }
 
@@ -700,6 +700,7 @@
   padding: 4px 8px;
   color: var(--text-tertiary);
   font-size: 11.5px;
+  white-space: nowrap;
 }
 
 .memo-media-tools .btn:hover {
@@ -2597,7 +2598,11 @@
     flex-direction: column;
   }
 
-  .memo-composer-foot .btn {
+  .memo-composer-foot > .btn {
+    width: 100%;
+  }
+
+  .memo-media-tools {
     width: 100%;
   }
 

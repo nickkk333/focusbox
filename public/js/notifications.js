@@ -1,7 +1,7 @@
 import { api, withQuery } from './api.js';
 import { bus } from './bus.js';
 import { icon } from './icons.js';
-import { toast } from './components.js';
+import { toast, registerBackHandler } from './components.js';
 import { esc, relativeTime } from './utils.js';
 
 const KIND_META = {
@@ -190,6 +190,11 @@ export function initNotifications() {
   });
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape' && open) closePanel();
+  });
+  registerBackHandler(() => {
+    if (!open) return false;
+    closePanel();
+    return true;
   });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') refresh();

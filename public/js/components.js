@@ -3,6 +3,7 @@ import { esc } from './utils.js';
 
 let scrollLocks = 0;
 const overlayStack = [];
+const backHandlers = [];
 
 function lockScroll() {
   scrollLocks += 1;
@@ -20,6 +21,40 @@ function registerOverlay(entry) {
     const index = overlayStack.indexOf(entry);
     if (index >= 0) overlayStack.splice(index, 1);
   };
+}
+
+/**
+ * 注册一个返回键处理器。用于不通过 openModal / openDrawer 创建、
+ * 但需要响应手机返回键的浮层（图片灯箱、通知面板、移动端菜单等）。
+ * 返回 true 表示已经处理并消费了这次返回操作。
+ */
+export function registerBackHandler(handler) {
+  if (typeof handler !== 'function') return () => {};
+  backHandlers.push(handler);
+  return () => {
+    const index = backHandlers.indexOf(handler);
+    if (index >= 0) backHandlers.splice(index, 1);
+  };
+}
+
+/**
+ * 手机返回键 / 浏览器后退时优先关闭最上层浮层。
+ * 返回 true 表示关闭了浮层，调用方不应再执行页面后退或退出。
+ */
+export function handleBack() {
+  const top = overlayStack[overlayStack.length - 1];
+  if (top) {
+    if (top.closable) top.close();
+    return true;
+  }
+  for (let index = backHandlers.length - 1; index >= 0; index -= 1) {
+    if (backHandlers[index]()) return true;
+  }
+  return false;
+}
+
+if (typeof window !== 'undefined') {
+  window.__focusboxHandleBack = handleBack;
 }
 
 document.addEventListener('keydown', (event) => {

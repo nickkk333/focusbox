@@ -745,11 +745,25 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (webView != null && webView.canGoBack()) {
-            webView.goBack();
+        if (webView == null) {
+            super.onBackPressed();
             return;
         }
-        super.onBackPressed();
+        // 优先交给网页关闭最上层弹出的浮层（对话框、编辑页、图片灯箱等），
+        // 没有浮层时才执行历史后退或退出。
+        webView.evaluateJavascript(
+                "(function(){try{return window.__focusboxHandleBack?window.__focusboxHandleBack():false;}catch(e){return false;}})()",
+                new ValueCallback<String>() {
+                    @Override
+                    public void onReceiveValue(String value) {
+                        if ("true".equals(value)) return;
+                        if (webView != null && webView.canGoBack()) {
+                            webView.goBack();
+                        } else {
+                            finish();
+                        }
+                    }
+                });
     }
 
     @Override

@@ -3,7 +3,7 @@ import { bus } from './bus.js';
 import { icon, LOGO_SVG } from './icons.js';
 import { applyTheme, currentTheme, onSystemThemeChange } from './theme.js';
 import { configure as configureTimer, init as initTimer, subscribe as subscribeTimer, toggle as toggleTimer, DEFAULT_SETTINGS } from './timer.js';
-import { toast } from './components.js';
+import { toast, registerBackHandler } from './components.js';
 import { esc, todayStr, tzOffset, formatFocus } from './utils.js';
 import { startRouter } from './router.js';
 import { render as renderLogin } from './views/login.js';
@@ -179,6 +179,11 @@ function bindShell() {
   menuButton?.addEventListener('click', () => document.body.classList.toggle('nav-open'));
   scrim?.addEventListener('click', closeNav);
   document.querySelectorAll('.nav-item').forEach((item) => item.addEventListener('click', closeNav));
+  registerBackHandler(() => {
+    if (!document.body.classList.contains('nav-open')) return false;
+    closeNav();
+    return true;
+  });
 
   document.getElementById('theme-btn')?.addEventListener('click', () => {
     saveTheme(currentTheme() === 'dark' ? 'light' : 'dark');

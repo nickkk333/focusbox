@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import { bus } from '../bus.js';
 import { icon } from '../icons.js';
-import { openModal, confirmDialog, toast, emptyState } from '../components.js';
+import { openModal, confirmDialog, toast, emptyState, registerBackHandler } from '../components.js';
 import { renderMarkdown } from '../markdown.js';
 import { esc, formatDateCN, formatDateTime, relativeTime, todayStr, debounce } from '../utils.js';
 import {
@@ -30,6 +30,7 @@ const MAX_ATTACHMENTS = 9;
 
 let lightboxEl = null;
 let lightboxKeyHandler = null;
+let lightboxBackUnregister = null;
 
 let cache = {
   memos: [],
@@ -182,6 +183,10 @@ async function hydrateMedia(root) {
 }
 
 function closeLightbox() {
+  if (lightboxBackUnregister) {
+    lightboxBackUnregister();
+    lightboxBackUnregister = null;
+  }
   if (lightboxKeyHandler) {
     document.removeEventListener('keydown', lightboxKeyHandler);
     lightboxKeyHandler = null;
@@ -209,6 +214,10 @@ function openLightbox(url, kind, name) {
   });
   lightboxEl = overlay;
   document.body.appendChild(overlay);
+  lightboxBackUnregister = registerBackHandler(() => {
+    closeLightbox();
+    return true;
+  });
   lightboxKeyHandler = (event) => {
     if (event.key === 'Escape') closeLightbox();
   };
@@ -371,7 +380,6 @@ export async function render(container) {
                   <button type="button" class="btn btn-ghost btn-sm" data-capture-media="video">${icon('video', 15)}录像</button>
                 </div>
                 <span class="tag-preview" id="tag-preview"></span>
-                <span class="hint">Ctrl + Enter 发布</span>
               </div>
               <button type="button" class="btn btn-primary" id="memo-save">${icon('plus', 16)}发布随记</button>
             </div>
@@ -598,12 +606,6 @@ export async function render(container) {
   }
 
   container.querySelector('#memo-save')?.addEventListener('click', saveMemo);
-  memoInput?.addEventListener('keydown', (event) => {
-    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
-      event.preventDefault();
-      saveMemo();
-    }
-  });
 
   searchInput.addEventListener(
     'input',
