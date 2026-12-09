@@ -124,7 +124,13 @@ function ensureNativeCallback() {
     nativePending.delete(key);
     let result;
     try {
-      result = JSON.parse(resultJson || '{}');
+      // 原生层正常会传 JSON 字符串；同时兼容直接传对象的情况。
+      result =
+        typeof resultJson === 'string'
+          ? JSON.parse(resultJson || '{}')
+          : resultJson && typeof resultJson === 'object'
+            ? resultJson
+            : JSON.parse('{}');
     } catch (_) {
       pending.reject(new Error('网盘返回数据格式错误'));
       return;
@@ -293,15 +299,43 @@ async function propfind(config, url, depth = 1) {
   return parsePropfind(response.bodyText);
 }
 
+function directoryHelpError() {
+  return new Error(
+    '无法创建备份目录：WebDAV 地址所在位置不允许新建文件夹。请把「备份目录」改成网盘里已有的可写目录（例如 共享目录/FocusBox），或把 WebDAV 地址直接填写到该共享目录。'
+  );
+}
+
+async function directoryExists(config, url) {
+  const response = await request(config, {
+    method: 'PROPFIND',
+    url,
+    headers: {
+      Depth: '0',
+      'Content-Type': 'application/xml; charset=utf-8',
+    },
+    bodyText: PROPFIND_BODY,
+    timeout: 60000,
+  });
+  if (response.ok) return true;
+  if (response.status === 404) return false;
+  throw requestError('检查网盘目录', response);
+}
+
 async function ensureDirectory(config, url) {
   const response = await request(config, { method: 'MKCOL', url, timeout: 120000 });
-  if (response.ok || response.status === 405 || response.status === 301 || response.status === 302) return;
+  if (response.ok || response.status === 301 || response.status === 302) return;
+  if (response.status === 405) {
+    if (await directoryExists(config, url)) return;
+    throw directoryHelpError();
+  }
   if (response.status === 409) {
     const parent = url.replace(/\/+$/, '').replace(/\/[^/]+$/, '');
-    if (!parent || parent === url) throw requestError('创建备份目录', response);
+    if (!parent || parent === url) throw directoryHelpError();
     await ensureDirectory(config, parent);
     const retry = await request(config, { method: 'MKCOL', url, timeout: 120000 });
-    if (retry.ok || retry.status === 405) return;
+    if (retry.ok) return;
+    if (retry.status === 405 && (await directoryExists(config, url))) return;
+    if (retry.status === 409 || retry.status === 405) throw directoryHelpError();
     throw requestError('创建备份目录', retry);
   }
   throw requestError('创建备份目录', response);
@@ -321,6 +355,8 @@ export async function testWebdav(config) {
     timeout: 30000,
   });
   if (!response.ok) throw requestError('连接网盘', response);
+  // 连接成功还不够：备份目录必须存在或能创建，否则备份时才发现就太晚了。
+  await ensureDirectory(normalized, remoteRoot(normalized));
   return true;
 }
 

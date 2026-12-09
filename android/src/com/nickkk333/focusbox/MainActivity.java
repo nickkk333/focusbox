@@ -1039,7 +1039,8 @@ public class MainActivity extends Activity {
                 if (webView == null) return;
                 String script = "(function(){try{window.__focusboxWebdavResult&&window.__focusboxWebdavResult("
                         + JSONObject.quote(requestId == null ? "" : requestId)
-                        + "," + resultJson + ");}catch(e){}})()";
+                        + "," + JSONObject.quote(resultJson == null ? "{}" : resultJson)
+                        + ");}catch(e){}})()";
                 webView.evaluateJavascript(script, null);
             }
         });

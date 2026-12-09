@@ -235,6 +235,8 @@ export async function render(container) {
             <p>
               支持 NAS、Nextcloud 等标准 WebDAV 服务；如果使用的网盘提供 WebDAV 入口，也可以直接填写。每月保存到
               <code>备份目录/YYYY-MM/</code>，同月再次备份会覆盖该月；云端副本不会从应用里删除。
+              「备份目录」相对于 WebDAV 地址，必须可写入；部分 NAS 只开放共享目录，此时把地址填到共享目录，
+              例如地址 <code>http://nas:5005/共享目录</code>、目录 <code>FocusBox</code>。
               账号密码只保存在本机，不会写入云端备份；http 地址仅建议在局域网使用。
             </p>
           </div>
@@ -300,7 +302,7 @@ export async function render(container) {
           <span class="about-logo">${LOGO_SVG}</span>
           <div>
             <h3>专注盒子</h3>
-            <p>版本 v1.4.0 · 简体中文</p>
+            <p>版本 v1.4.1 · 简体中文</p>
           </div>
         </div>
         <p class="about-desc">

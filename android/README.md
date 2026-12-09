@@ -21,8 +21,8 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 输出：
 
 ```text
-release/focusbox-android-1.4.0.apk
-release/focusbox-android-1.4.0.apk.sha256
+release/focusbox-android-1.4.1.apk
+release/focusbox-android-1.4.1.apk.sha256
 ```
 
 脚本会自动使用 `.tools/jdk` 与 `.tools/android-sdk`，也支持通过 `JAVA_HOME`、`ANDROID_SDK_ROOT` 指定。签名沿用仓库内的 `keystore/focusbox.jks`，因此可以覆盖安装旧版本。
@@ -53,6 +53,7 @@ release/focusbox-android-1.4.0.apk.sha256
 - 恢复按记录 ID 与原始时间戳合并，不覆盖手机上更新的数据，也不会重复。
 - 「删除本机某月」只删除该月随记与对应媒体，任务、项目和统计不受影响。
 - WebDAV 账号密码只保存在本机，不会写进备份文件。
+- 「备份目录」相对 WebDAV 地址且必须可写；根目录只读的 NAS 需要把地址填到共享目录，或把目录写成 `共享目录/FocusBox`。「测试连接」会一并验证目录是否可用。
 
 ## 原生实现说明
 

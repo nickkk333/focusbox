@@ -1,6 +1,6 @@
 {
   "name": "focusbox",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "private": true,
   "description": "专注盒子 —— Android 离线的随记、番茄钟与任务管理应用",
   "type": "module"

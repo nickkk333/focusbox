@@ -13,7 +13,7 @@
 最新安装包：
 
 ```text
-release/focusbox-android-1.4.0.apk
+release/focusbox-android-1.4.1.apk
 ```
 
 把 APK 传到手机安装，允许「安装未知来源应用」即可。应用最低支持 Android 7.0（API 24）。
@@ -96,6 +96,8 @@ release/focusbox-android-1.4.0.apk
 
 支持任何标准 WebDAV 服务，例如群晖 / 威联通 / TrueNAS 等 NAS、Nextcloud，或提供 WebDAV 入口的网盘与网关服务。若使用 HTTPS，请确保证书有效；也可以使用局域网内的 `http://` 地址。
 
+「备份目录」是相对 WebDAV 地址的路径，并且必须可写。部分 NAS（例如飞牛 fnOS）只把共享目录开放为可写，WebDAV 根目录本身不能新建文件夹：此时把地址填到共享目录（如 `http://nas:5005/Folder`）、目录填 `FocusBox`，或地址填根、目录填 `Folder/FocusBox`。「测试连接」会同时检查备份目录能否创建，失败时会提示如何调整。
+
 ## 数据保存位置
 
 - 文字数据与设置：WebView `localStorage` 中的 `focusbox.local.v2`。
@@ -114,8 +116,8 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 输出：
 
 ```text
-release/focusbox-android-1.4.0.apk
-release/focusbox-android-1.4.0.apk.sha256
+release/focusbox-android-1.4.1.apk
+release/focusbox-android-1.4.1.apk.sha256
 ```
 
 构建时会：

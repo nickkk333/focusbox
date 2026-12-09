@@ -204,7 +204,6 @@ export async function render(container) {
           <form id="today-memo-form">
             <textarea class="textarea" name="content" rows="3" placeholder="记录此刻的想法，支持 #标签" maxlength="50000"></textarea>
             <div class="form-foot">
-              <span class="hint">Ctrl + Enter 快速保存</span>
               <button type="submit" class="btn btn-primary btn-sm">${icon('plus', 15)}保存随记</button>
             </div>
           </form>
