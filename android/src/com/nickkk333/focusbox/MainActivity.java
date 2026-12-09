@@ -9,16 +9,14 @@ import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.MediaStore;
-import android.text.TextUtils;
+import android.util.Base64;
 import android.util.Log;
 import android.view.Gravity;
 import android.view.Menu;
 import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
-import android.webkit.DownloadListener;
 import android.webkit.JavascriptInterface;
-import android.webkit.URLUtil;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -37,18 +35,36 @@ import android.widget.Toast;
 import org.json.JSONException;
 import org.json.JSONObject;
 
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.ConnectException;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.SocketTimeoutException;
+import java.net.URL;
+import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLSocket;
+import javax.net.ssl.SSLSocketFactory;
 
 /**
  * 专注盒子 Android 客户端（完全离线）。
@@ -66,11 +82,15 @@ public class MainActivity extends Activity {
     private static final String APP_URL = APP_ORIGIN + "/";
 
     private static final int REQUEST_FILE_CHOOSER = 1001;
-    private static final int REQUEST_SAVE_EXPORT = 1002;
     private static final int REQUEST_CAPTURE_IMAGE = 1003;
     private static final int REQUEST_CAPTURE_VIDEO = 1004;
     private static final int MENU_REFRESH = 1;
     private static final long MAX_CAPTURE_BYTES = 50L * 1024 * 1024;
+    private static final int WEBDAV_CONNECT_TIMEOUT = 20000;
+    private static final int WEBDAV_DEFAULT_READ_TIMEOUT = 180000;
+    private static final int WEBDAV_TEXT_LIMIT = 4 * 1024 * 1024;
+    private static final int MAX_REDIRECTS = 5;
+    private static final String USER_AGENT = "FocusBoxAndroid/1.4.0";
 
     // 仅本地调试时改为 true，正式 APK 保持 false。
     private static final boolean WEBVIEW_DEBUG = false;
@@ -82,10 +102,9 @@ public class MainActivity extends Activity {
     private boolean errorShown = false;
 
     private ValueCallback<Uri[]> filePathCallback;
-    private String pendingExportContent;
-    private String pendingExportName;
     private String captureFileName;
     private String captureKind;
+    private final Map<String, WebdavUpload> webdavUploads = new ConcurrentHashMap<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -243,31 +262,6 @@ public class MainActivity extends Activity {
                 }
             }
         });
-
-        webView.setDownloadListener(new DownloadListener() {
-            @Override
-            public void onDownloadStart(String url, String userAgent,
-                                        String contentDisposition, String mimeType,
-                                        long contentLength) {
-                if (url != null && url.startsWith(APP_ORIGIN)) {
-                    // 兜底：没有命中桥接层的导出链接，改为在页面内取数并交给原生保存
-                    requestExportThroughBridge();
-                    return;
-                }
-                Toast.makeText(MainActivity.this,
-                        "暂不支持此下载方式", Toast.LENGTH_SHORT).show();
-            }
-        });
-    }
-
-    private void requestExportThroughBridge() {
-        if (webView == null) return;
-        String script = "(function(){fetch('/api/data/export').then(function(r){"
-                + "if(!r.ok)throw new Error('HTTP '+r.status);return r.text();"
-                + "}).then(function(t){var d=new Date().toISOString().slice(0,10);"
-                + "FocusBoxNative.saveText(JSON.stringify({filename:'focusbox-backup-'+d+'.json',content:t}));"
-                + "}).catch(function(){FocusBoxNative.toast('导出失败，请稍后重试');});})()";
-        webView.evaluateJavascript(script, null);
     }
 
     private void copyUriToFile(Uri source, File target) {
@@ -306,6 +300,11 @@ public class MainActivity extends Activity {
         // 前端读取刚刚拍摄的临时文件，处理后写入 IndexedDB。
         if (path.startsWith("/local-capture/")) {
             return serveCapture(path.substring("/local-capture/".length()));
+        }
+
+        // WebDAV 下载的临时文件：前端读出后写入 IndexedDB，再由前端删除。
+        if (path.startsWith("/local-temp/")) {
+            return serveTemp(path.substring("/local-temp/".length()));
         }
 
         // 漏网的相对 /api 请求：明确报错，不要发到不存在的域名
@@ -350,6 +349,32 @@ public class MainActivity extends Activity {
             Log.w("FocusBoxAndroid", "serve capture failed", error);
             return jsonAssetResponse(404, "{ \"error\": \"拍摄文件读取失败\" }");
         }
+    }
+
+    /** 把 WebDAV 下载到缓存目录的临时文件提供给 WebView。 */
+    private WebResourceResponse serveTemp(String encodedName) {
+        try {
+            String name = Uri.decode(encodedName);
+            File dir = webdavTempDir();
+            File file = new File(dir, name);
+            String base = dir.getCanonicalPath() + File.separator;
+            if (!file.getCanonicalPath().startsWith(base) || !file.isFile()) {
+                return jsonAssetResponse(404, "{ \"error\": \"临时文件不存在\" }");
+            }
+            return assetResponse(200, "OK", "application/octet-stream", null, new FileInputStream(file));
+        } catch (Exception error) {
+            Log.w("FocusBoxAndroid", "serve temp failed", error);
+            return jsonAssetResponse(404, "{ \"error\": \"临时文件读取失败\" }");
+        }
+    }
+
+    private File webdavTempDir() {
+        File dir = new File(getCacheDir(), "webdav");
+        if (!dir.exists()) {
+            //noinspection ResultOfMethodCallIgnored
+            dir.mkdirs();
+        }
+        return dir;
     }
 
     private String injectBridge(String html) {
@@ -426,25 +451,6 @@ public class MainActivity extends Activity {
             });
         }
 
-        /** 前端导出备份：把 JSON 文本交给系统「保存到」对话框。 */
-        @JavascriptInterface
-        public void saveText(final String payload) {
-            runOnUiThread(new Runnable() {
-                @Override
-                public void run() {
-                    try {
-                        JSONObject o = new JSONObject(payload);
-                        pendingExportContent = o.optString("content", "");
-                        pendingExportName = o.optString("filename", "focusbox-backup.json");
-                        openSaveDialog(pendingExportName, "application/json");
-                    } catch (JSONException e) {
-                        Toast.makeText(MainActivity.this,
-                                "导出数据格式异常", Toast.LENGTH_SHORT).show();
-                    }
-                }
-            });
-        }
-
         /** 直接调用系统相机 / 录像界面。 */
         @JavascriptInterface
         public void captureMedia(final String kind) {
@@ -465,6 +471,97 @@ public class MainActivity extends Activity {
                 public void run() {
                     try {
                         File dir = CaptureFileProvider.captureDir(MainActivity.this);
+                        File file = new File(dir, name);
+                        String base = dir.getCanonicalPath() + File.separator;
+                        if (file.getCanonicalPath().startsWith(base)) {
+                            //noinspection ResultOfMethodCallIgnored
+                            file.delete();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }).start();
+        }
+
+        /** 异步执行 WebDAV 请求，完成后回调 window.__focusboxWebdavResult。 */
+        @JavascriptInterface
+        public void webdavRequest(final String requestId, final String optionsJson) {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    String result = executeWebdavRequest(optionsJson);
+                    postWebdavResult(requestId, result);
+                }
+            }).start();
+        }
+
+        @JavascriptInterface
+        public String webdavBeginUpload(String requestId, String url, String headersJson, long contentLength) {
+            try {
+                if (requestId == null || requestId.isEmpty()) throw new IOException("上传任务无效");
+                if (webdavUploads.containsKey(requestId)) throw new IOException("上传任务重复");
+                JSONObject headers = new JSONObject(headersJson == null ? "{}" : headersJson);
+                WebdavUpload upload = openWebdavUpload(url, headers, contentLength);
+                webdavUploads.put(requestId, upload);
+                return okResult();
+            } catch (Exception error) {
+                return webdavErrorResult(error);
+            }
+        }
+
+        @JavascriptInterface
+        public String webdavWriteChunk(String requestId, String base64) {
+            try {
+                WebdavUpload upload = webdavUploads.get(requestId);
+                if (upload == null) throw new IOException("上传任务不存在");
+                byte[] bytes = Base64.decode(base64 == null ? "" : base64, Base64.DEFAULT);
+                synchronized (upload) {
+                    upload.out.write(bytes);
+                    upload.written += bytes.length;
+                }
+                return okResult();
+            } catch (Exception error) {
+                return webdavErrorResult(error);
+            }
+        }
+
+        @JavascriptInterface
+        public String webdavEndUpload(String requestId) {
+            WebdavUpload upload = webdavUploads.remove(requestId);
+            if (upload == null) return webdavErrorResult(new IOException("上传任务不存在"));
+            try {
+                synchronized (upload) {
+                    upload.out.flush();
+                    try {
+                        upload.socket.shutdownOutput();
+                    } catch (Exception ignored) {
+                        /* 部分实现不支持半关闭，继续读取响应 */
+                    }
+                }
+                WebdavResponse response = readWebdavResponse(upload.in, null);
+                return webdavResponseResult(response);
+            } catch (Exception error) {
+                return webdavErrorResult(error);
+            } finally {
+                closeQuietly(upload.socket);
+            }
+        }
+
+        @JavascriptInterface
+        public void webdavAbortUpload(String requestId) {
+            WebdavUpload upload = webdavUploads.remove(requestId);
+            if (upload == null) return;
+            closeQuietly(upload.socket);
+        }
+
+        @JavascriptInterface
+        public void deleteTemp(String name) {
+            if (name == null || name.isEmpty()) return;
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    try {
+                        File dir = webdavTempDir();
                         File file = new File(dir, name);
                         String base = dir.getCanonicalPath() + File.separator;
                         if (file.getCanonicalPath().startsWith(base)) {
@@ -560,16 +657,399 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void openSaveDialog(String fileName, String mimeType) {
-        Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType(TextUtils.isEmpty(mimeType) ? "application/json" : mimeType);
-        intent.putExtra(Intent.EXTRA_TITLE, fileName);
+    /* ------------------------------------------------------------------ *
+     * WebDAV：用原始 Socket 发送任意 HTTP 方法
+     *
+     * HttpURLConnection 不允许 PROPFIND / MKCOL，因此这里直接实现一个
+     * 最小 HTTP/1.1 客户端；HTTPS 使用系统证书并校验证书主机名。
+     * ------------------------------------------------------------------ */
+
+    private static class WebdavResponse {
+        int status;
+        String reason = "";
+        final Map<String, String> headers = new LinkedHashMap<>();
+        byte[] body = new byte[0];
+        File file;
+        long fileSize;
+    }
+
+    private static class WebdavUpload {
+        Socket socket;
+        BufferedOutputStream out;
+        BufferedInputStream in;
+        long expected;
+        long written;
+    }
+
+    private String executeWebdavRequest(String optionsJson) {
         try {
-            startActivityForResult(intent, REQUEST_SAVE_EXPORT);
-        } catch (ActivityNotFoundException e) {
-            pendingExportContent = null;
-            Toast.makeText(this, "无法打开保存对话框", Toast.LENGTH_SHORT).show();
+            JSONObject options = new JSONObject(optionsJson == null ? "{}" : optionsJson);
+            String method = options.optString("method", "GET").toUpperCase(Locale.ROOT);
+            String urlText = options.optString("url", "");
+            if (urlText.isEmpty()) throw new IOException("WebDAV 地址为空");
+            String bodyText = null;
+            if (options.has("bodyText") && !options.isNull("bodyText")) {
+                bodyText = options.optString("bodyText", null);
+            }
+            byte[] body = bodyText == null ? null : bodyText.getBytes(StandardCharsets.UTF_8);
+            if (body == null && ("PUT".equals(method) || "POST".equals(method) || "MKCOL".equals(method))) {
+                body = new byte[0];
+            }
+            boolean download = options.optBoolean("downloadToTemp", false);
+            int timeout = options.optInt("timeout", WEBDAV_DEFAULT_READ_TIMEOUT);
+            if (timeout < 5000) timeout = WEBDAV_DEFAULT_READ_TIMEOUT;
+            WebdavResponse response = sendWebdavHttp(
+                    urlText, method, options.optJSONObject("headers"), body, download, timeout, 0);
+            return webdavResponseResult(response);
+        } catch (Exception error) {
+            return webdavErrorResult(error);
+        }
+    }
+
+    private WebdavResponse sendWebdavHttp(String urlText, String method, JSONObject headers,
+                                          byte[] body, boolean download, int readTimeout,
+                                          int redirectCount) throws Exception {
+        URL url = new URL(urlText);
+        String protocol = url.getProtocol().toLowerCase(Locale.ROOT);
+        if (!"http".equals(protocol) && !"https".equals(protocol)) {
+            throw new IOException("只支持 http:// 或 https:// 地址");
+        }
+        String host = url.getHost();
+        int port = url.getPort() == -1 ? ("https".equals(protocol) ? 443 : 80) : url.getPort();
+        String path = url.getFile();
+        if (path == null || path.isEmpty()) path = "/";
+
+        Socket socket = openWebdavSocket(protocol, host, port, readTimeout);
+        try {
+            BufferedOutputStream out = new BufferedOutputStream(socket.getOutputStream(), 16384);
+            BufferedInputStream in = new BufferedInputStream(socket.getInputStream(), 16384);
+            writeWebdavHead(out, method, path, host, port, protocol, headers,
+                    body == null ? -1 : body.length);
+            if (body != null && body.length > 0) out.write(body);
+            out.flush();
+
+            WebdavResponse response = readWebdavResponse(in, download ? webdavTempDir() : null);
+            String location = response.headers.get("location");
+            if (isRedirect(response.status) && location != null && redirectCount < MAX_REDIRECTS) {
+                URL next = new URL(url, location);
+                String nextMethod = response.status == 303 ? "GET" : method;
+                byte[] nextBody = response.status == 303 ? null : body;
+                if (response.file != null) {
+                    //noinspection ResultOfMethodCallIgnored
+                    response.file.delete();
+                }
+                return sendWebdavHttp(next.toString(), nextMethod, headers, nextBody,
+                        download, readTimeout, redirectCount + 1);
+            }
+            return response;
+        } finally {
+            closeQuietly(socket);
+        }
+    }
+
+    private Socket openWebdavSocket(String protocol, String host, int port, int readTimeout)
+            throws IOException {
+        Socket raw = new Socket();
+        raw.connect(new InetSocketAddress(host, port), WEBDAV_CONNECT_TIMEOUT);
+        raw.setSoTimeout(readTimeout);
+        if (!"https".equals(protocol)) return raw;
+        try {
+            SSLSocket ssl = (SSLSocket) ((SSLSocketFactory) SSLSocketFactory.getDefault())
+                    .createSocket(raw, host, port, true);
+            SSLParameters parameters = ssl.getSSLParameters();
+            parameters.setEndpointIdentificationAlgorithm("HTTPS");
+            ssl.setSSLParameters(parameters);
+            ssl.startHandshake();
+            return ssl;
+        } catch (Exception error) {
+            closeQuietly(raw);
+            throw error;
+        }
+    }
+
+    private WebdavUpload openWebdavUpload(String urlText, JSONObject headers, long contentLength)
+            throws Exception {
+        URL url = new URL(urlText);
+        String protocol = url.getProtocol().toLowerCase(Locale.ROOT);
+        if (!"http".equals(protocol) && !"https".equals(protocol)) {
+            throw new IOException("只支持 http:// 或 https:// 地址");
+        }
+        if (contentLength < 0) throw new IOException("上传文件大小无效");
+        String host = url.getHost();
+        int port = url.getPort() == -1 ? ("https".equals(protocol) ? 443 : 80) : url.getPort();
+        String path = url.getFile();
+        if (path == null || path.isEmpty()) path = "/";
+
+        Socket socket = openWebdavSocket(protocol, host, port, WEBDAV_DEFAULT_READ_TIMEOUT);
+        try {
+            BufferedOutputStream out = new BufferedOutputStream(socket.getOutputStream(), 16384);
+            BufferedInputStream in = new BufferedInputStream(socket.getInputStream(), 16384);
+            writeWebdavHead(out, "PUT", path, host, port, protocol, headers, contentLength);
+            out.flush();
+            WebdavUpload upload = new WebdavUpload();
+            upload.socket = socket;
+            upload.out = out;
+            upload.in = in;
+            upload.expected = contentLength;
+            upload.written = 0;
+            return upload;
+        } catch (Exception error) {
+            closeQuietly(socket);
+            throw error;
+        }
+    }
+
+    private void writeWebdavHead(OutputStream out, String method, String path, String host, int port,
+                                 String protocol, JSONObject headers, long contentLength)
+            throws IOException {
+        StringBuilder head = new StringBuilder(640);
+        head.append(method).append(' ').append(path).append(" HTTP/1.1\r\n");
+        head.append("Host: ").append(host);
+        boolean defaultPort = ("https".equals(protocol) && port == 443)
+                || ("http".equals(protocol) && port == 80);
+        if (!defaultPort) head.append(':').append(port);
+        head.append("\r\n");
+        head.append("Connection: close\r\n");
+        head.append("User-Agent: ").append(USER_AGENT).append("\r\n");
+        head.append("Accept: */*\r\n");
+        head.append("Accept-Encoding: identity\r\n");
+        if (contentLength >= 0) {
+            head.append("Content-Length: ").append(contentLength).append("\r\n");
+        }
+        if (headers != null) {
+            Iterator<String> keys = headers.keys();
+            while (keys.hasNext()) {
+                String key = keys.next();
+                String lower = key.toLowerCase(Locale.ROOT);
+                if ("host".equals(lower) || "connection".equals(lower)
+                        || "content-length".equals(lower) || "user-agent".equals(lower)) {
+                    continue;
+                }
+                String value = headers.optString(key, null);
+                if (value == null) continue;
+                value = value.replace("\r", "").replace("\n", "");
+                head.append(key).append(": ").append(value).append("\r\n");
+            }
+        }
+        head.append("\r\n");
+        out.write(head.toString().getBytes(StandardCharsets.ISO_8859_1));
+    }
+
+    private WebdavResponse readWebdavResponse(BufferedInputStream in, File downloadDir)
+            throws IOException {
+        String statusLine = readLine(in);
+        if (statusLine == null || statusLine.isEmpty()) {
+            throw new IOException("网盘没有返回响应");
+        }
+        String[] parts = statusLine.split(" ", 3);
+        if (parts.length < 2) throw new IOException("网盘响应格式错误");
+        int status;
+        try {
+            status = Integer.parseInt(parts[1].trim());
+        } catch (NumberFormatException error) {
+            throw new IOException("网盘响应状态码无效");
+        }
+        WebdavResponse response = new WebdavResponse();
+        response.status = status;
+        response.reason = parts.length > 2 ? parts[2] : "";
+
+        String line;
+        while ((line = readLine(in)) != null) {
+            if (line.isEmpty()) break;
+            int colon = line.indexOf(':');
+            if (colon <= 0) continue;
+            String key = line.substring(0, colon).trim().toLowerCase(Locale.ROOT);
+            String value = line.substring(colon + 1).trim();
+            String existing = response.headers.get(key);
+            response.headers.put(key, existing == null ? value : existing + ", " + value);
+        }
+
+        String transfer = response.headers.get("transfer-encoding");
+        boolean chunked = transfer != null
+                && transfer.toLowerCase(Locale.ROOT).contains("chunked");
+        long contentLength = -1;
+        String lengthText = response.headers.get("content-length");
+        if (lengthText != null) {
+            try {
+                contentLength = Long.parseLong(lengthText.trim());
+            } catch (NumberFormatException ignored) {
+                contentLength = -1;
+            }
+        }
+
+        if (downloadDir != null && status >= 200 && status < 300) {
+            File file = File.createTempFile("wd_", ".bin", downloadDir);
+            FileOutputStream output = new FileOutputStream(file);
+            try {
+                copyResponseBody(in, output, chunked, contentLength, Long.MAX_VALUE);
+            } finally {
+                output.close();
+            }
+            response.file = file;
+            response.fileSize = file.length();
+        } else {
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            copyResponseBody(in, output, chunked, contentLength, WEBDAV_TEXT_LIMIT);
+            response.body = output.toByteArray();
+        }
+        return response;
+    }
+
+    private void copyResponseBody(InputStream in, OutputStream out, boolean chunked,
+                                  long contentLength, long limit) throws IOException {
+        if (chunked) {
+            long remaining = limit;
+            while (true) {
+                String line = readLine(in);
+                if (line == null || line.isEmpty()) {
+                    if (line == null) break;
+                    continue;
+                }
+                int semi = line.indexOf(';');
+                String sizeText = (semi >= 0 ? line.substring(0, semi) : line).trim();
+                long size;
+                try {
+                    size = Long.parseLong(sizeText, 16);
+                } catch (NumberFormatException error) {
+                    throw new IOException("网盘返回的分块格式错误");
+                }
+                if (size == 0) {
+                    String trailer;
+                    while ((trailer = readLine(in)) != null && !trailer.isEmpty()) {
+                        /* 忽略 trailer */
+                    }
+                    break;
+                }
+                long copied = copyExactly(in, out, size, remaining);
+                remaining -= copied;
+                readLine(in);
+                if (remaining <= 0) break;
+            }
+            return;
+        }
+
+        if (contentLength >= 0) {
+            copyExactly(in, out, contentLength, limit);
+        } else {
+            copyUntilEof(in, out, limit);
+        }
+    }
+
+    private long copyExactly(InputStream in, OutputStream out, long length, long limit)
+            throws IOException {
+        byte[] buffer = new byte[16384];
+        long remaining = length;
+        long copied = 0;
+        while (remaining > 0 && copied < limit) {
+            int want = (int) Math.min(buffer.length, remaining);
+            int read = in.read(buffer, 0, want);
+            if (read < 0) break;
+            int allowed = (int) Math.min(read, limit - copied);
+            if (allowed > 0) {
+                out.write(buffer, 0, allowed);
+                copied += allowed;
+            }
+            remaining -= read;
+        }
+        return copied;
+    }
+
+    private void copyUntilEof(InputStream in, OutputStream out, long limit) throws IOException {
+        byte[] buffer = new byte[16384];
+        long copied = 0;
+        while (copied < limit) {
+            int want = (int) Math.min(buffer.length, limit - copied);
+            int read = in.read(buffer, 0, want);
+            if (read < 0) break;
+            out.write(buffer, 0, read);
+            copied += read;
+        }
+    }
+
+    private String readLine(InputStream in) throws IOException {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        int value;
+        boolean any = false;
+        while ((value = in.read()) != -1) {
+            any = true;
+            if (value == '\n') break;
+            if (value != '\r') buffer.write(value);
+            if (buffer.size() > 16384) break;
+        }
+        if (!any && buffer.size() == 0) return null;
+        return new String(buffer.toByteArray(), StandardCharsets.ISO_8859_1);
+    }
+
+    private boolean isRedirect(int status) {
+        return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
+    }
+
+    private String webdavResponseResult(WebdavResponse response) {
+        try {
+            JSONObject result = new JSONObject();
+            result.put("ok", true);
+            result.put("status", response.status);
+            result.put("reason", response.reason);
+            if (response.file != null) {
+                result.put("tempName", response.file.getName());
+                result.put("size", response.fileSize);
+            } else {
+                result.put("bodyText", new String(response.body, StandardCharsets.UTF_8));
+            }
+            return result.toString();
+        } catch (JSONException error) {
+            return webdavErrorResult(error);
+        }
+    }
+
+    private String okResult() {
+        return "{\"ok\":true}";
+    }
+
+    private String webdavErrorResult(Exception error) {
+        String message;
+        if (error instanceof SSLException) {
+            message = "HTTPS 证书校验失败，请使用有效证书或改用 http 地址";
+        } else if (error instanceof UnknownHostException) {
+            message = "找不到网盘服务器，请检查地址";
+        } else if (error instanceof SocketTimeoutException) {
+            message = "连接网盘超时，请检查网络";
+        } else if (error instanceof ConnectException) {
+            message = "无法连接网盘，请检查地址和端口";
+        } else {
+            message = error.getMessage();
+            if (message == null || message.isEmpty()) {
+                message = "网盘请求失败";
+            }
+        }
+        try {
+            JSONObject result = new JSONObject();
+            result.put("ok", false);
+            result.put("error", message);
+            return result.toString();
+        } catch (JSONException ignored) {
+            return "{\"ok\":false,\"error\":\"网盘请求失败\"}";
+        }
+    }
+
+    private void postWebdavResult(final String requestId, final String resultJson) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (webView == null) return;
+                String script = "(function(){try{window.__focusboxWebdavResult&&window.__focusboxWebdavResult("
+                        + JSONObject.quote(requestId == null ? "" : requestId)
+                        + "," + resultJson + ");}catch(e){}})()";
+                webView.evaluateJavascript(script, null);
+            }
+        });
+    }
+
+    private void closeQuietly(Socket socket) {
+        if (socket == null) return;
+        try {
+            socket.close();
+        } catch (Exception ignored) {
         }
     }
 
@@ -700,47 +1180,6 @@ public class MainActivity extends Activity {
             notifyCaptureResult(kind, name, mimeFor(name), null);
             return;
         }
-
-        if (requestCode == REQUEST_SAVE_EXPORT) {
-            if (resultCode == RESULT_OK && data != null && data.getData() != null
-                    && pendingExportContent != null) {
-                writeExport(data.getData(), pendingExportContent);
-            }
-            pendingExportContent = null;
-        }
-    }
-
-    /** 桥接层导出的 JSON 文本直接写入用户选择的文件。 */
-    private void writeExport(final Uri target, final String content) {
-        new Thread(new Runnable() {
-            @Override
-            public void run() {
-                boolean ok = false;
-                OutputStream output = null;
-                try {
-                    output = getContentResolver().openOutputStream(target, "w");
-                    if (output == null) throw new IllegalStateException("无法打开目标文件");
-                    output.write(content.getBytes(StandardCharsets.UTF_8));
-                    output.flush();
-                    ok = true;
-                } catch (Exception e) {
-                    Log.w("FocusBoxAndroid", "write export failed", e);
-                } finally {
-                    if (output != null) {
-                        try { output.close(); } catch (Exception ignored) { }
-                    }
-                }
-                final boolean success = ok;
-                runOnUiThread(new Runnable() {
-                    @Override
-                    public void run() {
-                        Toast.makeText(MainActivity.this,
-                                success ? "已导出到所选位置" : "导出失败",
-                                Toast.LENGTH_SHORT).show();
-                    }
-                });
-            }
-        }).start();
     }
 
     @Override

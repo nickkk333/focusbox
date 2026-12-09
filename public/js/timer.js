@@ -121,7 +121,7 @@ function elapsedSeconds() {
   return Math.max(0, state.duration - state.remaining);
 }
 
-// 把计时结束时间同步到服务端，页面关闭后也能按时推送提醒。
+// 把计时结束时间保存到本机，页面关闭后也能记住番茄结束时间。
 function syncServerReminder() {
   if (!state.running || !state.endAt) return;
   api

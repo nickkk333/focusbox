@@ -88,9 +88,9 @@ function shellHtml() {
           <div class="mini-timer" id="mini-timer" hidden></div>
           ${authState.enabled ? `<button type="button" class="btn btn-ghost btn-block logout-btn" id="logout-btn">${icon('logout', 16)}退出登录</button>` : ''}
           <div class="sidebar-meta">
-            <span>v1.0.9</span>
+            <span>v1.4.0</span>
             <span class="dot-sep">·</span>
-            <span>自托管</span>
+            <span>离线</span>
           </div>
         </div>
       </aside>
@@ -117,7 +117,7 @@ function shellHtml() {
                   <button type="button" class="notif-readall" id="notif-readall">全部已读</button>
                 </div>
                 <div class="notif-list" id="notif-list"></div>
-                <div class="notif-foot">服务端定时提醒，可在设置中调整提醒开关与时间</div>
+                <div class="notif-foot">应用内定时提醒，可在设置中调整提醒开关与时间</div>
               </div>
             </div>
             <button type="button" class="btn btn-icon btn-ghost" id="theme-btn" aria-label="切换主题"></button>
@@ -289,7 +289,7 @@ async function boot() {
       toast('休息结束，开始下一轮专注吧', 'success', 3200);
     }
     loadBadges();
-    // 番茄结束提醒由服务端异步写入，稍后再刷新铃铛。
+    // 番茄结束提醒由本地计时器写入，稍后再刷新铃铛。
     setTimeout(() => bus.emit('notifications-refresh'), 1000);
   });
 

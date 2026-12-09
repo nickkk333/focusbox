@@ -6,7 +6,7 @@
 
    前端源码对运行位置一无所知：它始终请求相对路径 /api/*。
    本层把全部 /api/* 请求交给 APK 内置的纯浏览器端 API（localStorage 持久化），
-   不发起任何网络请求，也不会出现登录页或服务器设置。
+   不会出现登录页或服务器设置。WebDAV 备份走原生桥接，不经过这里。
    ========================================================================== */
 (function () {
   'use strict';
@@ -125,30 +125,6 @@
       });
     });
   };
-
-  /* 导出备份用的是 <a href="/api/data/export" download>，不走 fetch。
-     统一改为经桥接层取数据，再交给原生「保存到」对话框。 */
-  document.addEventListener('click', function (event) {
-    var target = event.target;
-    var anchor = target && target.closest ? target.closest('a[download]') : null;
-    if (!anchor) return;
-    var href = anchor.getAttribute('href') || '';
-    if (href.indexOf('/api/data/export') !== 0) return;
-    event.preventDefault();
-    event.stopPropagation();
-    window.fetch('/api/data/export', { method: 'GET' })
-      .then(function (response) {
-        if (!response.ok) throw new Error('HTTP ' + response.status);
-        return response.text();
-      })
-      .then(function (text) {
-        var name = 'focusbox-backup-' + new Date().toISOString().slice(0, 10) + '.json';
-        notify('saveText', JSON.stringify({ filename: name, content: text }));
-      })
-      .catch(function () {
-        notify('toast', '导出失败，请稍后重试');
-      });
-  }, true);
 
   window.__FOCUSBOX_BRIDGE_READY__ = true;
 })();

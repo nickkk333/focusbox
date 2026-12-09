@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.3.2';
+  var VERSION = '1.4.0';
 
   function patchSidebar() {
     var meta = document.querySelector('.sidebar-meta');
@@ -29,14 +29,14 @@
     var desc = about.querySelector('.about-desc');
     if (desc) {
       desc.textContent =
-        '一个把随记、番茄钟与任务清单放在一起的离线效率工具。所有数据只保存在这台手机上，换机或重装前请先导出备份。';
+        '一个把随记、番茄钟与任务清单放在一起的离线效率工具。数据只保存在这台手机上，可在设置中通过 WebDAV 备份到网盘或 NAS。';
     }
 
     about.querySelectorAll('.about-links div').forEach(function (block) {
       var heading = block.querySelector('strong');
       if (heading && heading.textContent.indexOf('技术栈') >= 0) {
         var text = block.querySelector('p');
-        if (text) text.textContent = 'Android WebView + 内置离线数据层，界面与数据都打包在安装包内。';
+        if (text) text.textContent = 'Android WebView + 内置离线数据层，通过原生 WebDAV 客户端备份到网盘或 NAS。';
       }
     });
 

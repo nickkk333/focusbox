@@ -3,10 +3,65 @@ import { bus } from '../bus.js';
 import { icon, LOGO_SVG } from '../icons.js';
 import { toast, confirmDialog, switchControl } from '../components.js';
 import { applyTheme } from '../theme.js';
-import { esc, fileToText } from '../utils.js';
-import { exportMedia, importMedia, pruneMedia, clearMedia } from '../media.js';
+import { esc } from '../utils.js';
+import { clearMedia } from '../media.js';
+import {
+  loadWebdavConfig,
+  saveWebdavConfig,
+  testWebdav,
+  listCloudMonths,
+  listLocalMonths,
+  backupCurrentMonth,
+  restoreCloudMonth,
+  deleteLocalMonth,
+  currentMonthKey,
+  monthLabel,
+} from '../backup.js';
 
 let currentSettings = null;
+
+function lastBackupText(config) {
+  if (!config?.lastBackupAt) return '还没有备份过';
+  const date = new Date(config.lastBackupAt);
+  if (Number.isNaN(date.getTime())) return '还没有备份过';
+  return `上次备份：${date.toLocaleString('zh-CN', { hour12: false })}`;
+}
+
+function localMonthsHtml(months) {
+  if (!Array.isArray(months) || !months.length) {
+    return '<p class="backup-empty">手机上还没有可以按月删除的随记。</p>';
+  }
+  return months
+    .map(
+      (row) => `
+      <div class="backup-month-row">
+        <div>
+          <strong>${esc(monthLabel(row.month))}</strong>
+          <span class="hint">${row.memos} 条随记${row.attachments ? ` · ${row.attachments} 个图片视频` : ''}</span>
+        </div>
+        <button type="button" class="btn btn-danger-ghost btn-sm" data-delete-month="${esc(row.month)}">删除该月</button>
+      </div>`
+    )
+    .join('');
+}
+
+function cloudMonthsHtml(months) {
+  if (!Array.isArray(months) || !months.length) {
+    return '<p class="backup-empty">云端还没有月度备份。</p>';
+  }
+  return months
+    .map(
+      (month) => `
+      <div class="backup-month-row">
+        <div>
+          <strong>${esc(month)}</strong>
+          <span class="hint">${esc(monthLabel(month))}云端快照</span>
+        </div>
+        <button type="button" class="btn btn-soft btn-sm" data-restore-month="${esc(month)}">恢复</button>
+      </div>`
+    )
+    .join('');
+}
 
 function themeOption(value, label, description, active) {
   return `
@@ -25,6 +80,9 @@ function themeOption(value, label, description, active) {
 export async function render(container) {
   const data = await api.get('/api/settings');
   currentSettings = data.settings;
+  let webdav = loadWebdavConfig();
+  const localMonths = await listLocalMonths().catch(() => []);
+  const thisMonth = currentMonthKey();
 
   container.innerHTML = `
     <div class="settings-grid">
@@ -82,7 +140,7 @@ export async function render(container) {
         </div>
         <form id="reminder-settings" class="form-stack">
           <div class="switch-list">
-            ${switchControl('remindersEnabled', currentSettings.remindersEnabled, '启用服务端提醒（应用内消息）')}
+            ${switchControl('remindersEnabled', currentSettings.remindersEnabled, '启用每日提醒（应用内消息）')}
             ${switchControl('taskRemindersEnabled', currentSettings.taskRemindersEnabled, '任务截止提醒：汇总今天到期和已逾期的任务')}
             ${switchControl('dailyCheckinEnabled', currentSettings.dailyCheckinEnabled, '每日打卡提醒：提醒尚未打卡的每日任务')}
             ${switchControl('dailyDigestEnabled', currentSettings.dailyDigestEnabled, '每日待办汇总：晚间汇总当天进度')}
@@ -116,7 +174,7 @@ export async function render(container) {
             <p>所有提醒只保存在应用内的消息铃铛中，不会推送到任何外部服务。每日随记提醒默认在 23:00 触发，当天已经写过随记则不再提醒。</p>
           </div>
           <div class="settings-actions">
-            <span class="hint">服务端每 20 秒检查一次；番茄提醒需要页面保持打开或由服务端在结束时间推送。</span>
+            <span class="hint">应用内定时检查；番茄提醒需要页面保持打开。</span>
             <div class="settings-buttons">
               <button type="button" class="btn btn-soft" id="test-notification">发送测试提醒</button>
               <button type="submit" class="btn btn-primary">保存提醒设置</button>
@@ -141,45 +199,99 @@ export async function render(container) {
         <div class="divider"></div>
         <div class="setting-note">
           <span class="settings-icon small">${icon('info', 16)}</span>
-          <p>主题设置会保存在服务器，并在所有设备上保持一致。界面语言为简体中文。</p>
+          <p>主题设置保存在本机，离线使用也会保持一致。界面语言为简体中文。</p>
         </div>
       </section>
 
-      <section class="card settings-card">
+      <section class="card settings-card settings-wide">
         <div class="card-head">
           <div>
-            <h3>数据管理</h3>
-            <p>备份、迁移或重新开始</p>
+            <h3>网盘备份</h3>
+            <p>WebDAV · 每月一个云端快照</p>
           </div>
           <span class="settings-icon">${icon('archive', 18)}</span>
         </div>
+        <form id="webdav-form" class="form-stack" autocomplete="off">
+          <div class="field-grid">
+            <label class="field backup-url-field">
+              <span>WebDAV 地址</span>
+              <input class="input" type="url" name="url" value="${esc(webdav.url)}" placeholder="https://nas.example.com/dav" />
+            </label>
+            <label class="field">
+              <span>用户名</span>
+              <input class="input" type="text" name="username" value="${esc(webdav.username)}" placeholder="没有可留空" />
+            </label>
+            <label class="field">
+              <span>密码</span>
+              <input class="input" type="password" name="password" value="${esc(webdav.password)}" placeholder="没有可留空" autocomplete="new-password" />
+            </label>
+            <label class="field">
+              <span>备份目录</span>
+              <input class="input" type="text" name="directory" value="${esc(webdav.directory)}" placeholder="FocusBox" />
+            </label>
+          </div>
+          <div class="setting-note">
+            <span class="settings-icon small">${icon('info', 16)}</span>
+            <p>
+              支持 NAS、Nextcloud 等标准 WebDAV 服务；如果使用的网盘提供 WebDAV 入口，也可以直接填写。每月保存到
+              <code>备份目录/YYYY-MM/</code>，同月再次备份会覆盖该月；云端副本不会从应用里删除。
+              账号密码只保存在本机，不会写入云端备份；http 地址仅建议在局域网使用。
+            </p>
+          </div>
+          <div class="settings-actions">
+            <span class="hint" id="webdav-status">${esc(lastBackupText(webdav))}</span>
+            <div class="settings-buttons">
+              <button type="button" class="btn btn-soft" id="webdav-test">测试连接</button>
+              <button type="submit" class="btn btn-primary">保存配置</button>
+            </div>
+          </div>
+        </form>
+
+        <div class="divider"></div>
         <div class="data-actions">
           <div class="data-action-row">
             <div>
-              <strong>导出备份</strong>
-              <p>将所有任务、随记、图片视频、专注记录与设置导出为 JSON 文件。</p>
+              <strong>备份到网盘</strong>
+              <p>把全部项目、任务、随记、标签、图片视频与专注记录备份到 ${esc(monthLabel(thisMonth))}。同月再次备份会覆盖该月。</p>
             </div>
-            <button type="button" class="btn btn-soft" data-action="export">${icon('download', 16)}导出</button>
+            <button type="button" class="btn btn-primary" id="cloud-backup">${icon('upload', 16)}备份到网盘</button>
           </div>
           <div class="data-action-row">
             <div>
-              <strong>导入备份</strong>
-              <p>从 JSON 备份文件恢复数据，现有数据将被覆盖。</p>
+              <strong>云端月度备份</strong>
+              <p>从网盘按月恢复。恢复采用按记录合并，手机已有的新数据不会被删除，也不会产生重复记录。</p>
             </div>
-            <button type="button" class="btn btn-soft" data-action="import">${icon('upload', 16)}导入</button>
-            <input type="file" id="import-file" accept="application/json,.json" hidden />
+            <button type="button" class="btn btn-soft" id="cloud-refresh">${icon('refresh', 16)}刷新月份</button>
           </div>
+        </div>
+        <div class="backup-months" id="cloud-months">
+          <p class="backup-empty">保存配置后点击「刷新月份」读取云端备份。</p>
+        </div>
+        <p class="backup-status" id="backup-status"></p>
+      </section>
+
+      <section class="card settings-card settings-wide">
+        <div class="card-head">
+          <div>
+            <h3>手机数据</h3>
+            <p>按月清理本机随记，云端备份不受影响</p>
+          </div>
+          <span class="settings-icon">${icon('trash', 18)}</span>
+        </div>
+        <div class="backup-months" id="local-months">${localMonthsHtml(localMonths)}</div>
+        <div class="divider"></div>
+        <div class="data-actions">
           <div class="data-action-row danger-row">
             <div>
               <strong>恢复初始状态</strong>
-              <p>删除全部任务、随记与专注记录，并恢复默认示例内容。</p>
+              <p>删除手机上全部任务、随记、图片视频与专注记录，并恢复默认示例内容。云端备份不受影响。</p>
             </div>
             <button type="button" class="btn btn-danger-ghost" data-action="reset">${icon('trash', 16)}清空数据</button>
           </div>
         </div>
         <div class="setting-note">
           <span class="settings-icon small">${icon('info', 16)}</span>
-          <p>所有数据都保存在本机；建议定期在下方导出备份，换机或重装后可一键恢复。</p>
+          <p>删除某个月的随记只会清理手机本地记录和对应图片视频；需要时可以从网盘对应月份重新恢复。</p>
         </div>
       </section>
 
@@ -188,7 +300,7 @@ export async function render(container) {
           <span class="about-logo">${LOGO_SVG}</span>
           <div>
             <h3>专注盒子</h3>
-            <p>版本 v1.0.9 · 简体中文</p>
+            <p>版本 v1.4.0 · 简体中文</p>
           </div>
         </div>
         <p class="about-desc">
@@ -215,7 +327,7 @@ export async function render(container) {
           </div>
           <div>
             <strong>技术栈</strong>
-            <p>Node.js + Express + SQLite，原生 ES Modules 前端，无外部 CDN 依赖。</p>
+            <p>Android 离线应用 + 原生 WebView，数据保存在本机，通过 WebDAV 备份到网盘或 NAS。</p>
           </div>
         </div>
         <p class="about-foot">本项目为学习与自用目的实现，遵循 MIT 许可证。向上述优秀开源项目致敬。</p>
@@ -348,92 +460,217 @@ export async function render(container) {
     }
   });
 
-  container.querySelector('[data-action="export"]').addEventListener('click', async () => {
-    const button = container.querySelector('[data-action="export"]');
-    button.disabled = true;
-    try {
-      const payload = await api.get('/api/data/export');
-      const attachments = [];
-      for (const memo of payload.memos || []) {
-        if (Array.isArray(memo.attachments)) attachments.push(...memo.attachments);
+  const webdavForm = container.querySelector('#webdav-form');
+  const backupStatus = container.querySelector('#backup-status');
+  const webdavStatus = container.querySelector('#webdav-status');
+  const cloudMonthsBox = container.querySelector('#cloud-months');
+  const localMonthsBox = container.querySelector('#local-months');
+
+  function readWebdavForm() {
+    const form = webdavForm;
+    return {
+      url: form.elements.url.value.trim(),
+      username: form.elements.username.value,
+      password: form.elements.password.value,
+      directory: form.elements.directory.value.trim() || 'FocusBox',
+      lastBackupAt: webdav.lastBackupAt,
+    };
+  }
+
+  function setBackupStatus(message, error = false) {
+    if (!backupStatus) return;
+    backupStatus.textContent = message || '';
+    backupStatus.classList.toggle('error', Boolean(error));
+  }
+
+  function setWebdavStatus(message, error = false) {
+    if (!webdavStatus) return;
+    webdavStatus.textContent = message || '';
+    webdavStatus.classList.toggle('error', Boolean(error));
+  }
+
+  function setBusy(button, busy, busyLabel = '处理中…') {
+    if (!button) return;
+    if (busy) {
+      if (!button.dataset.idleHtml) button.dataset.idleHtml = button.innerHTML;
+      button.disabled = true;
+      button.textContent = busyLabel;
+    } else {
+      button.disabled = false;
+      if (button.dataset.idleHtml) {
+        button.innerHTML = button.dataset.idleHtml;
+        delete button.dataset.idleHtml;
       }
-      const media = await exportMedia(attachments);
-      if (media.length) payload.media = { version: 1, items: media };
-      const text = JSON.stringify(payload, null, 2);
-      const name = `focusbox-backup-${new Date().toISOString().slice(0, 10)}.json`;
-      if (window.FocusBoxNative && typeof window.FocusBoxNative.saveText === 'function') {
-        window.FocusBoxNative.saveText(JSON.stringify({ filename: name, content: text }));
-        toast(media.length ? `正在导出备份（含 ${media.length} 个媒体）` : '正在导出备份', 'success', 2600);
-      } else {
-        const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
-        const anchor = document.createElement('a');
-        anchor.href = url;
-        anchor.download = name;
-        document.body.appendChild(anchor);
-        anchor.click();
-        anchor.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1500);
-        toast(media.length ? `备份已导出（含 ${media.length} 个媒体）` : '备份已导出', 'success', 2600);
+    }
+  }
+
+  function progressMessage(progress) {
+    if (!progress) return '处理中…';
+    if (progress.phase === 'media' && progress.total) {
+      const percent = progress.percent ? ` · ${progress.percent}%` : '';
+      return `${progress.message}（${progress.current}/${progress.total}）${percent}`;
+    }
+    return progress.message || '处理中…';
+  }
+
+  function renderCloudMonths(months) {
+    if (!cloudMonthsBox) return;
+    cloudMonthsBox.innerHTML = cloudMonthsHtml(months);
+  }
+
+  async function refreshCloudMonths({ silent = false } = {}) {
+    const refreshButton = container.querySelector('#cloud-refresh');
+    if (!cloudMonthsBox) return;
+    cloudMonthsBox.innerHTML = '<p class="backup-empty">正在读取云端月度备份…</p>';
+    const config = readWebdavForm();
+    if (!config.url) {
+      cloudMonthsBox.innerHTML = '<p class="backup-empty">请先填写 WebDAV 地址。</p>';
+      return;
+    }
+    try {
+      const months = await listCloudMonths(config);
+      renderCloudMonths(months);
+      if (!silent) {
+        setBackupStatus(months.length ? `云端共有 ${months.length} 个月的备份。` : '云端还没有月度备份。');
       }
     } catch (error) {
-      toast(error.message, 'error', 4200);
+      cloudMonthsBox.innerHTML = `<p class="backup-empty error">${esc(error.message)}</p>`;
+      if (!silent) setBackupStatus(error.message, true);
     } finally {
-      button.disabled = false;
+      if (refreshButton) setBusy(refreshButton, false);
+    }
+  }
+
+  webdavForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    const config = readWebdavForm();
+    if (!config.url) {
+      toast('请填写 WebDAV 地址', 'error');
+      webdavForm.elements.url.focus();
+      return;
+    }
+    if (!/^https?:\/\//i.test(config.url)) {
+      toast('WebDAV 地址需要以 http:// 或 https:// 开头', 'error');
+      webdavForm.elements.url.focus();
+      return;
+    }
+    webdav = saveWebdavConfig(config);
+    setWebdavStatus(lastBackupText(webdav));
+    toast('网盘配置已保存（仅保存在本机）', 'success');
+  });
+
+  container.querySelector('#webdav-test').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    const config = readWebdavForm();
+    setBusy(button, true, '连接中…');
+    setWebdavStatus('正在连接 WebDAV…');
+    try {
+      await testWebdav(config);
+      webdav = loadWebdavConfig();
+      setWebdavStatus('连接成功，配置已保存到本机');
+      toast('WebDAV 连接成功', 'success');
+    } catch (error) {
+      setWebdavStatus(error.message, true);
+      toast(error.message, 'error', 5000);
+    } finally {
+      setBusy(button, false);
     }
   });
 
-  const fileInput = container.querySelector('#import-file');
-  container.querySelector('[data-action="import"]').addEventListener('click', () => fileInput.click());
-  fileInput.addEventListener('change', async () => {
-    const file = fileInput.files?.[0];
-    fileInput.value = '';
-    if (!file) return;
+  container.querySelector('#cloud-backup').addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    const config = readWebdavForm();
+    if (!config.url) {
+      toast('请先填写 WebDAV 地址', 'error');
+      webdavForm.elements.url.focus();
+      return;
+    }
+    setBusy(button, true, '备份中…');
+    setBackupStatus('准备备份…');
     try {
-      const text = await fileToText(file);
-      let payload;
-      try {
-        payload = JSON.parse(text);
-      } catch (_) {
-        throw new Error('文件不是合法的 JSON 备份');
-      }
-      if (!payload || (!Array.isArray(payload.tasks) && !Array.isArray(payload.memos))) {
-        throw new Error('备份文件缺少任务或随记数据');
-      }
-      const confirmed = await confirmDialog({
-        title: '导入备份',
-        message: '导入会覆盖当前的全部任务、随记、专注记录与设置，确定继续吗？',
-        confirmText: '确认导入',
-        danger: true,
+      const result = await backupCurrentMonth(config, (progress) => {
+        setBackupStatus(progressMessage(progress));
       });
-      if (!confirmed) return;
-      const mediaItems = Array.isArray(payload.media?.items) ? payload.media.items : [];
-      delete payload.media;
-      const result = await api.post('/api/data/import', payload);
-      const keep = new Set();
-      for (const memo of payload.memos || []) {
-        for (const attachment of memo.attachments || []) {
-          if (attachment?.id) keep.add(attachment.id);
-        }
-      }
-      let restoredMedia = 0;
-      if (mediaItems.length) {
-        try {
-          restoredMedia = await importMedia(mediaItems);
-        } catch (_) {
-          toast('随记媒体恢复失败，文字内容已导入', 'error', 5000);
-        }
-      }
-      await pruneMedia(keep);
-      toast(
-        `导入成功：${result.counts?.tasks || 0} 个任务、${result.counts?.memos || 0} 条随记${
-          restoredMedia ? `、${restoredMedia} 个媒体` : ''
-        }`,
-        'success',
-        4200
-      );
-      setTimeout(() => location.reload(), 1000);
+      webdav = loadWebdavConfig();
+      setWebdavStatus(lastBackupText(webdav));
+      const parts = [`已备份 ${result.month}：${result.memos} 条随记、${result.media} 个媒体`];
+      if (result.uploaded) parts.push(`新上传 ${result.uploaded} 个`);
+      if (result.skipped) parts.push(`已存在 ${result.skipped} 个`);
+      if (result.missing) parts.push(`本机缺失 ${result.missing} 个`);
+      setBackupStatus(parts.join('，'));
+      toast(parts.join('，'), result.missing ? 'error' : 'success', 5000);
+      await refreshCloudMonths({ silent: true });
     } catch (error) {
-      toast(error.message, 'error', 4000);
+      setBackupStatus(error.message, true);
+      toast(error.message, 'error', 5000);
+    } finally {
+      setBusy(button, false);
+    }
+  });
+
+  container.querySelector('#cloud-refresh').addEventListener('click', async (event) => {
+    setBusy(event.currentTarget, true, '读取中…');
+    setBackupStatus('正在读取云端月度备份…');
+    await refreshCloudMonths();
+  });
+
+  cloudMonthsBox.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-restore-month]');
+    if (!button) return;
+    const month = button.dataset.restoreMonth;
+    const confirmed = await confirmDialog({
+      title: `恢复 ${monthLabel(month)}`,
+      message: '会从网盘读取该月快照，并按记录合并到手机。手机上已有的较新数据会保留，不会产生重复记录。继续吗？',
+      confirmText: '开始恢复',
+    });
+    if (!confirmed) return;
+
+    const config = readWebdavForm();
+    if (!config.url) {
+      toast('请先填写 WebDAV 地址', 'error');
+      return;
+    }
+    setBusy(button, true, '恢复中…');
+    setBackupStatus('准备恢复…');
+    try {
+      const result = await restoreCloudMonth(config, month, (progress) => {
+        setBackupStatus(progressMessage(progress));
+      });
+      const parts = [`恢复完成：新增 ${result.added || 0} 条，更新 ${result.updated || 0} 条`];
+      if (result.restoredMedia) parts.push(`恢复 ${result.restoredMedia} 个媒体`);
+      if (result.skippedMedia) parts.push(`已存在 ${result.skippedMedia} 个媒体`);
+      if (result.missingMedia) parts.push(`缺失 ${result.missingMedia} 个媒体`);
+      setBackupStatus(parts.join('，'));
+      toast(parts.join('，'), result.missingMedia ? 'error' : 'success', 5200);
+      setTimeout(() => location.reload(), 1400);
+    } catch (error) {
+      setBackupStatus(error.message, true);
+      toast(error.message, 'error', 5200);
+    } finally {
+      setBusy(button, false);
+    }
+  });
+
+  localMonthsBox.addEventListener('click', async (event) => {
+    const button = event.target.closest('[data-delete-month]');
+    if (!button) return;
+    const month = button.dataset.deleteMonth;
+    const confirmed = await confirmDialog({
+      title: `删除 ${monthLabel(month)} 的随记`,
+      message:
+        '只删除手机本地这个月的随记和对应图片视频；任务、专注记录、其他月份以及网盘备份都不会受影响。确定删除吗？',
+      confirmText: '删除该月',
+      danger: true,
+    });
+    if (!confirmed) return;
+    setBusy(button, true, '删除中…');
+    try {
+      const result = await deleteLocalMonth(month);
+      toast(`已删除 ${monthLabel(month)} 的 ${result.deleted || 0} 条随记`, 'success', 3200);
+      setTimeout(() => location.reload(), 900);
+    } catch (error) {
+      toast(error.message, 'error', 4200);
+      setBusy(button, false);
     }
   });
 

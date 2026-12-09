@@ -252,7 +252,7 @@ export async function render(container) {
 
   const unsubscribe = subscribe((state) => renderFocusNow(state));
 
-  // 新的专注记录写入服务端后刷新今日数据。
+  // 新的专注记录写入本机数据后刷新今日数据。
   const offSession = bus.on('session-recorded', () => {
     if (container.isConnected) bus.emit('reload-view');
   });

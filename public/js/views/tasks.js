@@ -340,7 +340,7 @@ export async function render(container) {
 
   renderAll();
 
-  // 任何写操作后都从服务端重新拉取数据并完整重绘，避免页面停留在旧数据。
+  // 任何写操作后都从本地数据层重新拉取数据并完整重绘，避免页面停留在旧数据。
   async function refreshData() {
     const date = todayStr();
     const [nextProjects, nextTasks] = await Promise.all([
@@ -761,7 +761,7 @@ export async function render(container) {
         async function saveDraft(showToast = false) {
           collectDraft();
           if (saving || !isDirty()) return;
-          // 记录本次提交的表单快照，成功后以此作为「已保存」基准，避免服务端规范化
+          // 记录本次提交的表单快照，成功后以此作为「已保存」基准，避免本地数据层规范化
           // （如标题 trim）导致草稿反复判定为未保存。
           const next = { ...draft };
           const title = next.title.trim();
@@ -796,7 +796,7 @@ export async function render(container) {
             });
             state.task = result.task;
             saved = next;
-            // 每日打卡任务调整时间段后，服务端会清理超出范围的打卡记录，需要重新拉取日历。
+            // 每日打卡任务调整时间段后，本地数据层会清理超出范围的打卡记录，需要重新拉取日历。
             if (isDailyTask(state.task)) {
               const nextRange = `${state.task.startDate || ''}|${state.task.dueDate || ''}`;
               if (nextRange !== previousRange) refreshCheckins();

@@ -1,13 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.nickkk333.focusbox"
-    android:versionCode="16"
-    android:versionName="1.3.2">
+    android:versionCode="17"
+    android:versionName="1.4.0">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
-    <!-- WebView 以虚拟 HTTPS 源加载内置资源，全部请求由 shouldInterceptRequest 拦截。
-         保留网络权限只是为了兼容部分设备的 WebView 初始化，应用不会发起任何网络请求。 -->
+    <!-- 应用本身完全离线；网络权限仅用于用户主动触发的 WebDAV 备份 / 恢复。 -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <!-- Android 11+ 需要声明才能查询相机 / 录像应用，用于授予写入临时文件的权限。 -->
@@ -22,6 +21,7 @@
 
     <application
         android:allowBackup="false"
+        android:usesCleartextTraffic="true"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"

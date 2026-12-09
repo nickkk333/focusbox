@@ -700,7 +700,7 @@ export async function render(container) {
       const attachment = (memo?.attachments || []).find((item) => item.id === id);
       const url = await getMediaUrl(id);
       if (!url) {
-        toast('媒体文件缺失，可能没有随备份一起导入', 'error', 3000);
+        toast('媒体文件缺失，可能没有随网盘备份一起恢复', 'error', 3000);
         return;
       }
       openLightbox(url, attachment?.kind || 'image', attachment?.name || '');

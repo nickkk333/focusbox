@@ -3,8 +3,7 @@
 
    媒体二进制保存在 IndexedDB，随记本身只保存附件元数据，因此：
    - localStorage 不会被大文件撑爆；
-   - 备份导出时把媒体转成 data URL 一起写入 JSON；
-   - 导入时先恢复随记，再把媒体写回 IndexedDB。
+   - WebDAV 备份时媒体作为独立文件上传，恢复时再写回 IndexedDB。
    ========================================================================== */
 
 const DB_NAME = 'focusbox-media';
@@ -170,69 +169,6 @@ export async function pruneMedia(keepIds) {
 export async function clearMedia() {
   const ids = await allMediaIds();
   for (const id of ids) await deleteMedia(id);
-}
-
-function blobToDataUrl(blob) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ''));
-    reader.onerror = () => reject(reader.error || new Error('读取媒体失败'));
-    reader.readAsDataURL(blob);
-  });
-}
-
-function dataUrlToBlob(dataUrl) {
-  const text = String(dataUrl || '');
-  const comma = text.indexOf(',');
-  if (comma <= 0) throw new Error('媒体数据格式错误');
-  const head = text.slice(0, comma);
-  const body = text.slice(comma + 1);
-  const mime = /data:([^;]+)/i.exec(head)?.[1] || 'application/octet-stream';
-  const binary = atob(body);
-  const bytes = new Uint8Array(binary.length);
-  for (let index = 0; index < binary.length; index += 1) {
-    bytes[index] = binary.charCodeAt(index);
-  }
-  return new Blob([bytes], { type: mime });
-}
-
-/** 把随记中引用的媒体导出为可写入 JSON 的 data URL 列表。 */
-export async function exportMedia(attachments) {
-  const seen = new Set();
-  const items = [];
-  for (const attachment of Array.isArray(attachments) ? attachments : []) {
-    const id = attachment && attachment.id;
-    if (!id || seen.has(id)) continue;
-    seen.add(id);
-    const blob = await getMediaBlob(id);
-    if (!blob) continue;
-    items.push({
-      id,
-      kind: attachment.kind === 'video' ? 'video' : 'image',
-      name: safeFileName(attachment.name, attachment.kind === 'video' ? '视频' : '图片'),
-      mime: blob.type || attachment.mime || 'application/octet-stream',
-      data: await blobToDataUrl(blob),
-    });
-  }
-  return items;
-}
-
-/** 备份导入：把 data URL 媒体写回 IndexedDB。 */
-export async function importMedia(items) {
-  let imported = 0;
-  for (const item of Array.isArray(items) ? items : []) {
-    const id = String(item?.id || '').trim();
-    if (!/^[A-Za-z0-9_-]{6,80}$/.test(id) || typeof item?.data !== 'string') continue;
-    try {
-      const blob = dataUrlToBlob(item.data);
-      if (!blob.size) continue;
-      await putMedia(id, blob);
-      imported += 1;
-    } catch (_) {
-      /* 跳过损坏的媒体，其余照常恢复 */
-    }
-  }
-  return imported;
 }
 
 function loadImageElement(file) {

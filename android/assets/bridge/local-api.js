@@ -1,17 +1,17 @@
 /* ==========================================================================
    FocusBox · 纯浏览器端离线 API（Android WebView / local 模式）
 
-   在 WebView 内复刻服务端 /api/* 契约，不发任何网络请求。
+   在 WebView 内提供前端所需的 /api/* 接口，不发任何网络请求。
    数据以「整份 v2 备份快照」的形式持久化在一个 localStorage key 中。
 
    本文件是 ES Module，只导出一个工厂 createLocalApi({ storage, now })。
-   响应字段与后端 server/ 下的真实行为保持一致。
+   接口字段与前端页面约定保持一致。
    ========================================================================== */
 
 const STORAGE_KEY = 'focusbox.local.v2';
 const NOTIFICATIONS_KEY = 'focusbox.local.notifications.v2';
 // 与 package.json / MainActivity 的发布版本一致；离线 APK 没有运行时配置文件，故内置常量。
-const VERSION = '1.3.2';
+const VERSION = '1.4.0';
 const PALETTE = ['#ef5b4c', '#f59e0b', '#2f9e79', '#4c7bf4', '#8b5cf6', '#ec4899', '#14b8a6', '#64748b'];
 const MODES = ['focus', 'short', 'long'];
 const TASK_TYPES = ['single', 'daily'];
@@ -243,6 +243,27 @@ function isoOrNull(value) {
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
+/**
+ * 随记时间统一精确到分钟。
+ *
+ * 备份恢复按「记录 ID + 原始时间戳」判重，如果同一分钟内的随记因为毫秒或
+ * 秒的格式差异被当成不同记录，重复恢复时就会产生副本。这里把随记时间
+ * 归一化为「分钟整」的 ISO 字符串，备份、恢复和本机读取都使用同一格式。
+ */
+function minuteIso(value) {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return null;
+  date.setSeconds(0, 0);
+  return date.toISOString();
+}
+
+function normalizeMemoTimes(memo) {
+  const createdAt = minuteIso(memo?.createdAt) || isoOrNull(memo?.createdAt) || '';
+  const updatedAt = minuteIso(memo?.updatedAt) || minuteIso(createdAt) || createdAt;
+  return { ...memo, createdAt, updatedAt };
+}
+
 function arrayOf(payload, key) {
   const value = payload?.[key];
   return Array.isArray(value) ? value : [];
@@ -421,7 +442,7 @@ export function createLocalApi({
     return max + 1;
   }
 
-  // 导入时模拟 SQLite 的「显式 id 或自增」语义，并保证主键不冲突。
+  // 兼容旧版 JSON 备份：支持显式 id 或自动分配主键，并保证主键不冲突。
   function allocAuto(used, rawId) {
     let id = asInt(rawId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 }) || null;
     if (id === null || used.has(id)) id = nextFrom(used);
@@ -800,8 +821,8 @@ export function createLocalApi({
         pinned: true,
         archived: false,
         attachments: [],
-        createdAt,
-        updatedAt: createdAt,
+        createdAt: minuteIso(createdAt),
+        updatedAt: minuteIso(createdAt),
       },
     ];
     state.tasks = [];
@@ -830,7 +851,7 @@ export function createLocalApi({
           state.checkins = Array.isArray(data.checkins) ? data.checkins : [];
           state.subtasks = Array.isArray(data.subtasks) ? data.subtasks : [];
           state.timeEntries = Array.isArray(data.timeEntries) ? data.timeEntries : [];
-          state.memos = Array.isArray(data.memos) ? data.memos : [];
+          state.memos = Array.isArray(data.memos) ? data.memos.map(normalizeMemoTimes) : [];
           state.sessions = Array.isArray(data.sessions) ? data.sessions : [];
           state.settings = normalizeSettings(
             data.settings && typeof data.settings === 'object' ? data.settings : {},
@@ -1386,7 +1407,7 @@ export function createLocalApi({
   function addAutoMemo(content) {
     const text = asText(content, { max: 50000 }).trim();
     if (!text) return;
-    const now = nowIso();
+    const now = minuteIso(nowIso());
     state.memos.push({
       id: nextId(state.memos),
       content: text,
@@ -1448,7 +1469,7 @@ export function createLocalApi({
     const attachments = sanitizeAttachments(body.attachments);
     if (!content && !attachments.length) throw httpError(400, '随记内容或图片视频不能为空');
     const tags = extractTags(content);
-    const now = nowIso();
+    const now = minuteIso(nowIso());
     const memo = {
       id: nextId(state.memos),
       content,
@@ -1480,7 +1501,7 @@ export function createLocalApi({
     memo.attachments = attachments;
     memo.pinned = pinned;
     memo.archived = archived;
-    memo.updatedAt = nowIso();
+    memo.updatedAt = minuteIso(nowIso());
     persist();
     return { memo: mapMemo(memo) };
   }
@@ -1729,10 +1750,13 @@ export function createLocalApi({
   /* ---------- data（backup） ---------- */
 
   function exportData() {
-    return buildSnapshot();
+    const snapshot = buildSnapshot();
+    // 云端备份里随记时间统一到分钟，保证反复备份 / 恢复不会因毫秒差异判重失败。
+    snapshot.memos = snapshot.memos.map(normalizeMemoTimes);
+    return snapshot;
   }
 
-  // 复刻 server/domain/backup.js 的 restore()：兼容旧备份、INSERT OR IGNORE、settings 合并、seeded 标记。
+  // 兼容旧备份的导入逻辑：旧备份可直接导入，按主键忽略重复记录并合并设置。
   function doImport(payload) {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw httpError(400, '备份文件格式错误');
     if (!Array.isArray(payload.tasks) && !Array.isArray(payload.memos)) {
@@ -1870,8 +1894,8 @@ export function createLocalApi({
           attachments,
           pinned: Boolean(item?.pinned),
           archived: Boolean(item?.archived),
-          createdAt: isoOrNull(item?.createdAt) || nowStr,
-          updatedAt: isoOrNull(item?.updatedAt) || nowStr,
+          createdAt: minuteIso(item?.createdAt) || minuteIso(nowStr),
+          updatedAt: minuteIso(item?.updatedAt) || minuteIso(item?.createdAt) || minuteIso(nowStr),
         });
       }
     }
@@ -1908,6 +1932,295 @@ export function createLocalApi({
         sessions: state.sessions.length,
       },
     };
+  }
+
+  /* ---------- 月度合并恢复与按月清理 ---------- */
+
+  function localMonthOf(iso) {
+    const date = new Date(iso);
+    if (Number.isNaN(date.getTime())) return '';
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+  }
+
+  function allocateId(used, preferred) {
+    const wanted = asInt(preferred, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+    if (wanted && !used.has(wanted)) {
+      used.add(wanted);
+      return wanted;
+    }
+    let max = 0;
+    for (const id of used) if (id > max) max = id;
+    const next = max + 1;
+    used.add(next);
+    return next;
+  }
+
+  /**
+   * 把一份月度快照合并进本机数据：按记录 ID 与原始时间戳去重，
+   * 不删除本机已有内容，也不改动当前设置。用于「从网盘恢复」。
+   */
+  function mergeSnapshot(payload) {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      throw httpError(400, '备份数据格式错误');
+    }
+    const source = payload.snapshot && typeof payload.snapshot === 'object' ? payload.snapshot : payload;
+    if (
+      !Array.isArray(source.projects) &&
+      !Array.isArray(source.tasks) &&
+      !Array.isArray(source.memos) &&
+      !Array.isArray(source.sessions)
+    ) {
+      throw httpError(400, '备份数据中没有可恢复的记录');
+    }
+    const nowStr = nowIso();
+    const projectIds = new Set(state.projects.map((item) => item.id));
+    const taskIds = new Set(state.tasks.map((item) => item.id));
+    const checkinIds = new Set(state.checkins.map((item) => item.id));
+    const subtaskIds = new Set(state.subtasks.map((item) => item.id));
+    const timeEntryIds = new Set(state.timeEntries.map((item) => item.id));
+    const memoIds = new Set(state.memos.map((item) => item.id));
+    const sessionIds = new Set(state.sessions.map((item) => item.id));
+    const projectMap = new Map();
+    const taskMap = new Map();
+    let added = 0;
+    let updated = 0;
+
+    for (const item of arrayOf(source, 'projects')) {
+      const incomingId = asInt(item?.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      const name = asText(item?.name, { max: 60 }).trim();
+      if (!incomingId || !name) continue;
+      const createdAt = isoOrNull(item?.createdAt) || nowStr;
+      const existing = state.projects.find((row) => row.id === incomingId);
+      if (existing && existing.createdAt === createdAt) {
+        projectMap.set(incomingId, existing.id);
+        continue;
+      }
+      const same = state.projects.find((row) => row.createdAt === createdAt && row.name === name);
+      if (same) {
+        projectMap.set(incomingId, same.id);
+        continue;
+      }
+      const id = allocateId(projectIds, incomingId);
+      state.projects.push({
+        id,
+        name,
+        color: /^#[0-9a-fA-F]{6}$/.test(String(item?.color || '')) ? item.color : '#ef5b4c',
+        createdAt,
+      });
+      projectMap.set(incomingId, id);
+      added += 1;
+    }
+
+    for (const item of arrayOf(source, 'tasks')) {
+      const incomingId = asInt(item?.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      const title = asText(item?.title, { max: 300 }).trim();
+      if (!incomingId || !title) continue;
+      const createdAt = isoOrNull(item?.createdAt) || nowStr;
+      const updatedAt = isoOrNull(item?.updatedAt) || createdAt;
+      const rawProjectId = asInt(item?.projectId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      const projectId = projectMap.has(rawProjectId)
+        ? projectMap.get(rawProjectId)
+        : state.projects.some((row) => row.id === rawProjectId)
+          ? rawProjectId
+          : null;
+      const status = item?.status === 'done' ? 'done' : 'open';
+      const type = item?.taskType === 'daily' ? 'daily' : 'single';
+      const dueDate = DATE_RE.test(String(item?.dueDate || '')) ? item.dueDate : null;
+      const startDate = DATE_RE.test(String(item?.startDate || '')) ? item.startDate : createdAt.slice(0, 10);
+      const finalStartDate = dueDate && startDate > dueDate ? dueDate : startDate;
+      const fields = {
+        projectId,
+        title,
+        notes: asText(item?.notes, { max: 20000 }),
+        priority: asInt(item?.priority, { min: 0, max: 3, fallback: 0 }),
+        status,
+        taskType: type,
+        startDate: finalStartDate,
+        dueDate,
+        estimateMinutes: asInt(item?.estimateMinutes, { min: 0, max: 100000, fallback: 0 }),
+        completedAt: status === 'done' && type === 'single' ? isoOrNull(item?.completedAt) || nowStr : null,
+        createdAt,
+        updatedAt,
+      };
+
+      const existing = state.tasks.find((row) => row.id === incomingId);
+      if (existing && existing.createdAt === createdAt) {
+        if (updatedAt > existing.updatedAt) {
+          Object.assign(existing, fields);
+          updated += 1;
+        }
+        taskMap.set(incomingId, existing.id);
+        continue;
+      }
+      const same = state.tasks.find((row) => row.createdAt === createdAt && row.title === title);
+      if (same) {
+        if (updatedAt > same.updatedAt) {
+          Object.assign(same, fields);
+          updated += 1;
+        }
+        taskMap.set(incomingId, same.id);
+        continue;
+      }
+      const id = allocateId(taskIds, incomingId);
+      state.tasks.push({ id, ...fields });
+      taskMap.set(incomingId, id);
+      added += 1;
+    }
+
+    for (const item of arrayOf(source, 'checkins')) {
+      const incomingTaskId = asInt(item?.taskId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      const taskId = taskMap.get(incomingTaskId) || (state.tasks.some((row) => row.id === incomingTaskId) ? incomingTaskId : 0);
+      const date = DATE_RE.test(String(item?.date || '')) ? item.date : null;
+      if (!taskId || !date) continue;
+      if (state.checkins.some((row) => row.taskId === taskId && row.date === date)) continue;
+      const id = allocateId(checkinIds, item?.id);
+      state.checkins.push({ id, taskId, date, createdAt: isoOrNull(item?.createdAt) || nowStr });
+      added += 1;
+    }
+
+    for (const item of arrayOf(source, 'subtasks')) {
+      const incomingTaskId = asInt(item?.taskId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      const taskId = taskMap.get(incomingTaskId) || (state.tasks.some((row) => row.id === incomingTaskId) ? incomingTaskId : 0);
+      const title = asText(item?.title, { max: 300 }).trim();
+      if (!taskId || !title) continue;
+      const createdAt = isoOrNull(item?.createdAt) || nowStr;
+      const same = state.subtasks.find(
+        (row) => row.taskId === taskId && row.title === title && row.createdAt === createdAt
+      );
+      if (same) {
+        if (item?.done && !same.done) {
+          same.done = true;
+          updated += 1;
+        }
+        continue;
+      }
+      const id = allocateId(subtaskIds, item?.id);
+      state.subtasks.push({ id, taskId, title, done: Boolean(item?.done), createdAt });
+      added += 1;
+    }
+
+    for (const item of arrayOf(source, 'timeEntries')) {
+      const incomingTaskId = asInt(item?.taskId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      const taskId = taskMap.get(incomingTaskId) || (state.tasks.some((row) => row.id === incomingTaskId) ? incomingTaskId : 0);
+      if (!taskId) continue;
+      const minutes = asInt(item?.minutes, { min: 1, max: 1440, fallback: 0 }) || 1;
+      const note = asText(item?.note, { max: 200 });
+      const createdAt = isoOrNull(item?.createdAt) || nowStr;
+      const same = state.timeEntries.find(
+        (row) => row.taskId === taskId && row.createdAt === createdAt && row.minutes === minutes && row.note === note
+      );
+      if (same) continue;
+      const id = allocateId(timeEntryIds, item?.id);
+      state.timeEntries.push({ id, taskId, minutes, note, createdAt });
+      added += 1;
+    }
+
+    for (const item of arrayOf(source, 'memos')) {
+      const incomingId = asInt(item?.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      const content = asText(item?.content, { max: 50000 }).trim();
+      const attachments = sanitizeAttachments(item?.attachments);
+      if (!incomingId || (!content && !attachments.length)) continue;
+      const createdAt = minuteIso(item?.createdAt) || minuteIso(nowStr);
+      const updatedAt = minuteIso(item?.updatedAt) || createdAt;
+      const tags = Array.isArray(item?.tags)
+        ? item.tags.map((tag) => asText(tag, { max: 32 })).slice(0, 20)
+        : extractTags(content);
+      const fields = {
+        content,
+        tags,
+        attachments,
+        pinned: Boolean(item?.pinned),
+        archived: Boolean(item?.archived),
+        createdAt,
+        updatedAt,
+      };
+
+      const existing = state.memos.find((row) => row.id === incomingId);
+      if (existing && minuteIso(existing.createdAt) === createdAt) {
+        if (updatedAt > minuteIso(existing.updatedAt)) {
+          Object.assign(existing, fields);
+          updated += 1;
+        }
+        continue;
+      }
+      const same = state.memos.find(
+        (row) => minuteIso(row.createdAt) === createdAt && row.content === content
+      );
+      if (same) {
+        if (updatedAt > minuteIso(same.updatedAt)) {
+          Object.assign(same, fields);
+          updated += 1;
+        }
+        continue;
+      }
+      const id = allocateId(memoIds, incomingId);
+      state.memos.push({ id, ...fields });
+      added += 1;
+    }
+
+    for (const item of arrayOf(source, 'sessions')) {
+      const incomingTaskId = asInt(item?.taskId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      const taskId = taskMap.get(incomingTaskId) || (state.tasks.some((row) => row.id === incomingTaskId) ? incomingTaskId : null);
+      const mode = MODES.includes(item?.mode) ? item.mode : 'focus';
+      const durationSeconds = asInt(item?.durationSeconds, { min: 1, max: 86400, fallback: 60 });
+      const startedAt = isoOrNull(item?.startedAt) || nowStr;
+      const endedAt = isoOrNull(item?.endedAt) || nowStr;
+      const completed = item?.completed === false ? false : true;
+      const same = state.sessions.find(
+        (row) =>
+          row.taskId === taskId &&
+          row.mode === mode &&
+          row.startedAt === startedAt &&
+          row.endedAt === endedAt &&
+          row.durationSeconds === durationSeconds
+      );
+      if (same) continue;
+      const id = allocateId(sessionIds, item?.id);
+      state.sessions.push({ id, taskId, mode, durationSeconds, startedAt, endedAt, completed });
+      added += 1;
+    }
+
+    persist();
+    return {
+      ok: true,
+      added,
+      updated,
+      counts: {
+        projects: state.projects.length,
+        tasks: state.tasks.length,
+        memos: state.memos.length,
+        sessions: state.sessions.length,
+      },
+    };
+  }
+
+  function listLocalMonths() {
+    const map = new Map();
+    for (const memo of state.memos) {
+      const month = localMonthOf(memo.createdAt);
+      if (!month) continue;
+      const row = map.get(month) || { month, memos: 0, attachments: 0 };
+      row.memos += 1;
+      row.attachments += Array.isArray(memo.attachments) ? memo.attachments.length : 0;
+      map.set(month, row);
+    }
+    return { months: [...map.values()].sort((a, b) => b.month.localeCompare(a.month)) };
+  }
+
+  function deleteLocalMonth(body) {
+    const month = String(body?.month || '');
+    if (!/^\d{4}-\d{2}$/.test(month)) throw httpError(400, '月份格式应为 YYYY-MM');
+    const removed = state.memos.filter((memo) => localMonthOf(memo.createdAt) === month);
+    if (!removed.length) return { ok: true, deleted: 0, attachmentIds: [] };
+    const attachmentIds = new Set();
+    for (const memo of removed) {
+      for (const attachment of Array.isArray(memo.attachments) ? memo.attachments : []) {
+        if (attachment?.id) attachmentIds.add(attachment.id);
+      }
+    }
+    state.memos = state.memos.filter((memo) => localMonthOf(memo.createdAt) !== month);
+    persist();
+    return { ok: true, deleted: removed.length, attachmentIds: [...attachmentIds] };
   }
 
   function doReset() {
@@ -2025,7 +2338,11 @@ export function createLocalApi({
 
     if (a === 'data') {
       if (r.length === 2 && s2 === 'export' && m === 'GET') return ok(exportData());
+      // 保留导入接口以兼容旧版 JSON 备份；界面已不再提供导出 / 导入入口。
       if (r.length === 2 && s2 === 'import' && m === 'POST') return ok(doImport(b));
+      if (r.length === 2 && s2 === 'merge' && m === 'POST') return ok(mergeSnapshot(b));
+      if (r.length === 2 && s2 === 'months' && m === 'GET') return ok(listLocalMonths());
+      if (r.length === 2 && s2 === 'delete-month' && m === 'POST') return ok(deleteLocalMonth(b));
       if (r.length === 2 && s2 === 'reset' && m === 'POST') return ok(doReset());
       return notFound();
     }
@@ -2053,7 +2370,7 @@ export function createLocalApi({
       return dispatch(m, segs.slice(1), q, b);
     } catch (err) {
       if (err instanceof HttpError) return { status: err.status, data: { error: err.message } };
-      return { status: 500, data: { error: '服务器内部错误，请稍后重试' } };
+      return { status: 500, data: { error: '本地数据服务内部错误，请稍后重试' } };
     }
   }
 
@@ -2065,7 +2382,7 @@ export function createLocalApi({
     try {
       return doImport(payload);
     } catch (err) {
-      return { ok: false, error: err instanceof HttpError ? err.message : '服务器内部错误，请稍后重试' };
+      return { ok: false, error: err instanceof HttpError ? err.message : '本地数据服务内部错误，请稍后重试' };
     }
   }
 
@@ -2073,7 +2390,7 @@ export function createLocalApi({
     try {
       return doReset();
     } catch (err) {
-      return { ok: false, error: err instanceof HttpError ? err.message : '服务器内部错误，请稍后重试' };
+      return { ok: false, error: err instanceof HttpError ? err.message : '本地数据服务内部错误，请稍后重试' };
     }
   }
 

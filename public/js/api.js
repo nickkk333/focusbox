@@ -14,7 +14,7 @@ async function request(method, path, body) {
   try {
     response = await fetch(path, options);
   } catch (error) {
-    throw new Error('无法连接到服务器，请检查服务是否正常运行');
+    throw new Error('本地数据服务未就绪，请重启应用');
   }
   const text = await response.text();
   let data = null;
