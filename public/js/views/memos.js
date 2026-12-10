@@ -398,7 +398,7 @@ function markdownToolbarHtml() {
       ${tools
         .map(
           ([key, label, title, className]) =>
-            `<button type="button" data-md="${key}" class="${className}" title="${title}" aria-label="${title}">${label}</button>`
+            `<button type="button" data-md="${key}" class="${className}" title="${esc(title)}" aria-label="${esc(title)}">${esc(label)}</button>`
         )
         .join('')}
     </div>
