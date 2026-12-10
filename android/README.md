@@ -6,6 +6,7 @@
 - 随记支持精确到分钟的时间、按月归档日历、完成任务自动随记，以及每日随记提醒（默认 23:00，可在设置中调整）。
 - 提醒通过 Android 系统通知送达，由 `AlarmManager` 排期，应用退到后台或关闭后仍会按时弹出；提醒计划只保存在本机，不会推送到任何外部服务。
 - 随记可添加图片 / 视频，视频点击后在全屏浮层中播放；也可直接调用系统相机拍照、录像，图片会自动压缩，视频限制在 50MB 内。
+- 视频缩略图使用首帧画面，图片按屏幕宽度铺满，长图可在全屏中上下拖动；一条随记的媒体单行横向滑动，右上角相册按钮可查看该条随记的全部媒体。
 - 设置中可从 GitHub Releases 检查、下载并覆盖安装新版本，不需要手动传 APK。
 - 文字数据保存在 WebView `localStorage`，图片视频保存在 IndexedDB。
 - 通过 WebDAV 手动按月份备份到网盘或 NAS，不再提供 JSON 导出 / 导入界面。
@@ -22,8 +23,8 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 输出：
 
 ```text
-release/focusbox-android-1.5.0.apk
-release/focusbox-android-1.5.0.apk.sha256
+release/focusbox-android-1.5.1.apk
+release/focusbox-android-1.5.1.apk.sha256
 ```
 
 脚本会自动使用 `.tools/jdk` 与 `.tools/android-sdk`，也支持通过 `JAVA_HOME`、`ANDROID_SDK_ROOT` 指定。签名沿用仓库内的 `keystore/focusbox.jks`，因此可以覆盖安装旧版本。

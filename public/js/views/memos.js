@@ -9,6 +9,7 @@ import {
   attachmentMeta,
   putMedia,
   getMediaUrl,
+  getVideoPoster,
   deleteMedia,
   deleteMediaMany,
   formatMediaDuration,
@@ -31,6 +32,10 @@ const MAX_ATTACHMENTS = 9;
 let lightboxEl = null;
 let lightboxKeyHandler = null;
 let lightboxBackUnregister = null;
+
+let galleryEl = null;
+let galleryKeyHandler = null;
+let galleryBackUnregister = null;
 
 let cache = {
   memos: [],
@@ -96,10 +101,10 @@ function memoMediaHtml(memo) {
           const name = esc(attachment.name || (attachment.kind === 'video' ? '视频' : '图片'));
           if (attachment.kind === 'video') {
             return `
-              <button type="button" class="memo-media-item memo-media-video" data-preview-media="${esc(attachment.id)}" data-media-frame="${esc(attachment.id)}" title="播放 ${name}">
-                <video data-media-id="${esc(attachment.id)}" muted playsinline preload="metadata"></video>
+              <button type="button" class="memo-media-item memo-media-video" data-preview-media="${esc(attachment.id)}" title="播放 ${name}">
+                <img data-media-id="${esc(attachment.id)}" data-media-kind="video" alt="${name}" loading="lazy" />
                 <span class="memo-media-play" aria-hidden="true">${icon('play', 20)}</span>
-                <span class="memo-media-fallback">${icon('video', 20)}视频加载中…</span>
+                <span class="memo-media-fallback">${icon('video', 20)}视频封面加载中…</span>
                 ${attachment.duration ? `<span class="memo-media-duration">${formatMediaDuration(attachment.duration)}</span>` : ''}
               </button>`;
           }
@@ -116,6 +121,7 @@ function memoMediaHtml(memo) {
 
 function memoCardHtml(memo) {
   const hasContent = Boolean(String(memo.content || '').trim());
+  const mediaCount = Array.isArray(memo.attachments) ? memo.attachments.length : 0;
   return `
     <article class="memo-card ${memo.pinned ? 'pinned' : ''}" data-memo-id="${memo.id}">
       <div class="memo-card-head">
@@ -125,6 +131,11 @@ function memoCardHtml(memo) {
           ${memo.archived ? `<span class="memo-archived-mark">${icon('archive', 12)}已归档</span>` : ''}
           <div class="memo-actions">
             <button type="button" class="btn btn-icon btn-ghost" data-action="pin" title="${memo.pinned ? '取消置顶' : '置顶'}">${icon('pin', 15)}</button>
+            ${
+              mediaCount
+                ? `<button type="button" class="btn btn-icon btn-ghost" data-action="gallery" title="全部图片和视频（${mediaCount}）">${icon('gallery', 15)}</button>`
+                : ''
+            }
             <button type="button" class="btn btn-icon btn-ghost" data-action="edit" title="编辑">${icon('edit', 15)}</button>
             ${
               memo.archived
@@ -156,29 +167,49 @@ async function hydrateMedia(root) {
       const id = node.dataset.mediaId;
       const frame = node.closest('.memo-media-item');
       const fallback = frame?.querySelector('.memo-media-fallback');
-      const url = await getMediaUrl(id);
-      if (!url) {
+      const markLoaded = () => frame?.classList.add('loaded');
+      const markMissing = (message) => {
         frame?.classList.add('missing');
-        if (fallback) fallback.textContent = '媒体文件缺失';
+        if (fallback) fallback.textContent = message;
+      };
+
+      if (node.dataset.mediaKind === 'video') {
+        const poster = await getVideoPoster(id);
+        if (!node.isConnected) return;
+        if (poster) {
+          node.addEventListener('load', markLoaded, { once: true });
+          node.addEventListener('error', () => markMissing('视频封面无法显示'), { once: true });
+          node.src = poster;
+          if (node.complete && node.naturalWidth) markLoaded();
+          return;
+        }
+        // 个别编码无法截帧时退回 video 元素，至少还能显示画面并播放。
+        const url = await getMediaUrl(id);
+        if (!url) {
+          markMissing('视频文件缺失');
+          return;
+        }
+        const video = document.createElement('video');
+        video.muted = true;
+        video.playsInline = true;
+        video.preload = 'metadata';
+        video.setAttribute('playsinline', '');
+        video.addEventListener('loadeddata', markLoaded, { once: true });
+        video.addEventListener('error', () => markMissing('视频无法播放'), { once: true });
+        video.src = url;
+        node.replaceWith(video);
         return;
       }
-      const markLoaded = () => frame?.classList.add('loaded');
-      if (node.tagName === 'IMG') {
-        node.addEventListener('load', markLoaded, { once: true });
-        node.addEventListener('error', () => {
-          frame?.classList.add('missing');
-          if (fallback) fallback.textContent = '图片无法显示';
-        }, { once: true });
-        node.src = url;
-        if (node.complete && node.naturalWidth) markLoaded();
-      } else {
-        node.addEventListener('loadeddata', markLoaded, { once: true });
-        node.addEventListener('error', () => {
-          frame?.classList.add('missing');
-          if (fallback) fallback.textContent = '视频无法播放';
-        }, { once: true });
-        node.src = url;
+
+      const url = await getMediaUrl(id);
+      if (!url) {
+        markMissing('媒体文件缺失');
+        return;
       }
+      node.addEventListener('load', markLoaded, { once: true });
+      node.addEventListener('error', () => markMissing('图片无法显示'), { once: true });
+      node.src = url;
+      if (node.complete && node.naturalWidth) markLoaded();
     })
   );
 }
@@ -213,11 +244,12 @@ function openLightbox(url, kind, name) {
   const overlay = document.createElement('div');
   overlay.className = 'memo-lightbox';
   if (kind === 'video') overlay.classList.add('memo-lightbox-video-mode');
+  else overlay.classList.add('memo-lightbox-image-mode');
   const label = esc(name || (kind === 'video' ? '随记视频' : '随记图片'));
   const media =
     kind === 'video'
       ? `<video class="memo-lightbox-media" src="${url}" controls autoplay playsinline webkit-playsinline preload="auto" aria-label="${label}"></video>`
-      : `<img class="memo-lightbox-media" src="${url}" alt="${label}" />`;
+      : `<img class="memo-lightbox-media" src="${url}" alt="${label}" draggable="false" />`;
   overlay.innerHTML = `
     <button type="button" class="memo-lightbox-close" aria-label="关闭">${icon('x', 20)}</button>
     <div class="memo-lightbox-body">${media}</div>
@@ -242,6 +274,112 @@ function openLightbox(url, kind, name) {
     if (event.key === 'Escape') closeLightbox();
   };
   document.addEventListener('keydown', lightboxKeyHandler);
+}
+
+function closeGallery() {
+  if (galleryBackUnregister) {
+    galleryBackUnregister();
+    galleryBackUnregister = null;
+  }
+  if (galleryKeyHandler) {
+    document.removeEventListener('keydown', galleryKeyHandler);
+    galleryKeyHandler = null;
+  }
+  if (galleryEl) {
+    galleryEl.remove();
+    galleryEl = null;
+  }
+  document.body.classList.remove('memo-gallery-open');
+  closeLightbox();
+}
+
+/** 以手机相册的方块缩略图形式展示一条随记的全部图片和视频。 */
+function openGallery(memo) {
+  const attachments = Array.isArray(memo.attachments) ? memo.attachments : [];
+  if (!attachments.length) return;
+  closeGallery();
+
+  const overlay = document.createElement('div');
+  overlay.className = 'memo-gallery';
+  overlay.setAttribute('role', 'dialog');
+  overlay.setAttribute('aria-modal', 'true');
+  overlay.setAttribute('aria-label', '全部图片和视频');
+  overlay.innerHTML = `
+    <header class="memo-gallery-head">
+      <div class="memo-gallery-title">
+        <strong>图片和视频</strong>
+        <span>${attachments.length} 项 · ${esc(formatDateTime(memo.createdAt))}</span>
+      </div>
+      <button type="button" class="memo-gallery-close" aria-label="关闭">${icon('x', 20)}</button>
+    </header>
+    <div class="memo-gallery-grid">
+      ${attachments
+        .map((attachment) => {
+          const name = esc(attachment.name || (attachment.kind === 'video' ? '视频' : '图片'));
+          return `
+            <button type="button" class="memo-gallery-tile ${attachment.kind === 'video' ? 'is-video' : ''}"
+              data-gallery-media="${esc(attachment.id)}" aria-label="查看${attachment.kind === 'video' ? '视频' : '图片'}：${name}">
+              <span class="memo-gallery-placeholder">${icon(attachment.kind === 'video' ? 'video' : 'image', 20)}</span>
+              <img alt="${name}" loading="lazy" draggable="false" />
+              ${attachment.kind === 'video' ? `<span class="memo-gallery-play">${icon('play', 16)}</span>` : ''}
+              ${attachment.kind === 'video' && attachment.duration ? `<span class="memo-media-duration">${formatMediaDuration(attachment.duration)}</span>` : ''}
+            </button>`;
+        })
+        .join('')}
+    </div>
+  `;
+
+  overlay.addEventListener('click', async (event) => {
+    if (event.target.closest('.memo-gallery-close')) {
+      closeGallery();
+      return;
+    }
+    const tile = event.target.closest('[data-gallery-media]');
+    if (!tile) return;
+    const id = tile.dataset.galleryMedia;
+    const attachment = attachments.find((item) => item.id === id);
+    const url = await getMediaUrl(id);
+    if (!url) {
+      toast('媒体文件缺失，可能没有随网盘备份一起恢复', 'error', 3000);
+      return;
+    }
+    openLightbox(url, attachment?.kind || 'image', attachment?.name || '');
+  });
+
+  galleryEl = overlay;
+  document.body.appendChild(overlay);
+  document.body.classList.add('memo-gallery-open');
+  requestAnimationFrame(() => overlay.classList.add('open'));
+
+  Promise.all(
+    attachments.map(async (attachment) => {
+      const tile = overlay.querySelector(`[data-gallery-media="${attachment.id}"]`);
+      if (!tile) return;
+      const image = tile.querySelector('img');
+      const url =
+        attachment.kind === 'video'
+          ? await getVideoPoster(attachment.id)
+          : await getMediaUrl(attachment.id);
+      if (!overlay.isConnected) return;
+      if (!url) {
+        tile.classList.add('missing');
+        return;
+      }
+      image.addEventListener('load', () => tile.classList.add('loaded'), { once: true });
+      image.addEventListener('error', () => tile.classList.add('missing'), { once: true });
+      image.src = url;
+      if (image.complete && image.naturalWidth) tile.classList.add('loaded');
+    })
+  );
+
+  galleryBackUnregister = registerBackHandler(() => {
+    closeGallery();
+    return true;
+  });
+  galleryKeyHandler = (event) => {
+    if (event.key === 'Escape' && !document.querySelector('.memo-lightbox')) closeGallery();
+  };
+  document.addEventListener('keydown', galleryKeyHandler);
 }
 
 function pendingMediaHtml(attachment) {
@@ -761,6 +899,8 @@ export async function render(container) {
         refresh();
       } else if (action === 'edit') {
         openEditModal(memo);
+      } else if (action === 'gallery') {
+        openGallery(memo);
       }
     } catch (error) {
       toast(error.message, 'error');
@@ -932,5 +1072,8 @@ export async function render(container) {
     if (memo) setTimeout(() => openEditModal(memo), 120);
   }
 
-  return () => {};
+  return () => {
+    closeGallery();
+    closeLightbox();
+  };
 }

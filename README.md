@@ -13,7 +13,7 @@
 最新安装包：
 
 ```text
-release/focusbox-android-1.5.0.apk
+release/focusbox-android-1.5.1.apk
 ```
 
 把 APK 传到手机安装，允许「安装未知来源应用」即可。应用最低支持 Android 7.0（API 24）。
@@ -60,6 +60,8 @@ release/focusbox-android-1.5.0.apk
 - `#标签` 自动提取与聚合
 - 搜索、按标签筛选、置顶、归档、编辑与删除
 - 支持添加图片 / 视频，或直接调用相机拍照、录像；图片自动压缩，视频限制在 50MB 内
+- 图片按屏幕宽度铺满展示，视频缩略图使用首帧画面；每条随记的媒体只占一行，左右滑动查看
+- 随记右上角的相册按钮可查看全部图片与视频，方块缩略图排布，点击即可全屏查看或播放；长图可上下拖动浏览
 - 每条随记显示精确到分钟的日期与时间
 - 归档页提供按月日历：有记录的日期带标识，点击日期只看当天
 - 当天还没有写随记时，会在设置的提醒时间（默认 23:00）收到提醒
@@ -118,7 +120,7 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 powershell -ExecutionPolicy Bypass -File scripts\publish-release.ps1
 ```
 
-发布脚本会读取 `AndroidManifest.xml` 中的版本号，创建 `v1.5.0` 形式的 Release，并上传 APK 与 SHA-256 校验文件；如果存在 `scripts/release-notes-v1.5.0.md`，会自动作为 Release 说明。请务必使用仓库内的 `android/keystore/focusbox.jks` 签名，否则系统会拒绝覆盖安装。
+发布脚本会读取 `AndroidManifest.xml` 中的版本号，创建 `v1.5.1` 形式的 Release，并上传 APK 与 SHA-256 校验文件；如果存在 `scripts/release-notes-v1.5.1.md`，会自动作为 Release 说明。请务必使用仓库内的 `android/keystore/focusbox.jks` 签名，否则系统会拒绝覆盖安装。
 
 应用内更新只接受 `https://github.com/...` 的 APK 地址，并在安装前用 `PackageManager` 校验包名与版本号；不会自动静默安装，仍由用户在系统安装器中确认。
 
@@ -141,8 +143,8 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 输出：
 
 ```text
-release/focusbox-android-1.5.0.apk
-release/focusbox-android-1.5.0.apk.sha256
+release/focusbox-android-1.5.1.apk
+release/focusbox-android-1.5.1.apk.sha256
 ```
 
 构建时会：

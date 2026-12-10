@@ -116,6 +116,127 @@ export async function getMediaUrl(id) {
   return url;
 }
 
+const posterCache = new Map();
+const posterPending = new Map();
+let posterQueue = Promise.resolve();
+const POSTER_MAX_WIDTH = 720;
+const POSTER_TIMEOUT = 8000;
+
+/**
+ * 截取视频首帧作为缩略图封面。
+ * 用 canvas 生成 data URL，避免列表里直接解码整段视频；
+ * 只按媒体 id 缓存，页面内多次渲染不会重复截取。
+ */
+export async function getVideoPoster(id) {
+  if (!id) return '';
+  if (posterCache.has(id)) return posterCache.get(id);
+  if (posterPending.has(id)) return posterPending.get(id);
+  const task = (async () => {
+    const blob = await getMediaBlob(id);
+    if (!blob) return '';
+    const poster = await enqueuePoster(blob);
+    if (poster) posterCache.set(id, poster);
+    return poster;
+  })().finally(() => posterPending.delete(id));
+  posterPending.set(id, task);
+  return task;
+}
+
+// 串行截帧，避免列表里多个视频同时解码拖慢 WebView。
+function enqueuePoster(blob) {
+  const run = posterQueue.then(
+    () => captureVideoFrame(blob),
+    () => captureVideoFrame(blob)
+  );
+  posterQueue = run.catch(() => '');
+  return run;
+}
+
+function captureVideoFrame(blob) {
+  return new Promise((resolve) => {
+    if (typeof document === 'undefined') {
+      resolve('');
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    const video = document.createElement('video');
+    let settled = false;
+    const timer = setTimeout(() => finish(''), POSTER_TIMEOUT);
+
+    function cleanup() {
+      posterCacheCleanup(video, url);
+    }
+    function finish(value) {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      resolve(value || '');
+    }
+    function draw() {
+      try {
+        const width = video.videoWidth;
+        const height = video.videoHeight;
+        if (!width || !height) {
+          finish('');
+          return;
+        }
+        const scale = Math.min(1, POSTER_MAX_WIDTH / width);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(width * scale));
+        canvas.height = Math.max(1, Math.round(height * scale));
+        const context = canvas.getContext('2d');
+        if (!context) {
+          finish('');
+          return;
+        }
+        context.drawImage(video, 0, 0, canvas.width, canvas.height);
+        finish(canvas.toDataURL('image/jpeg', 0.76));
+      } catch (_) {
+        finish('');
+      }
+    }
+
+    video.preload = 'auto';
+    video.muted = true;
+    video.defaultMuted = true;
+    video.playsInline = true;
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', '');
+    video.addEventListener('error', () => finish(''), { once: true });
+    video.addEventListener('loadeddata', () => {
+      // 部分视频第 0 帧是黑屏，稍微往后取一点画面。
+      if (video.duration > 0.5 && video.currentTime < 0.05) {
+        video.addEventListener('seeked', draw, { once: true });
+        try {
+          video.currentTime = Math.min(0.1, video.duration / 2);
+        } catch (_) {
+          draw();
+        }
+        return;
+      }
+      draw();
+    });
+    video.src = url;
+    try {
+      video.load();
+    } catch (_) {
+      finish('');
+    }
+  });
+}
+
+function posterCacheCleanup(video, url) {
+  try {
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+  } catch (_) {
+    /* 忽略释放失败 */
+  }
+  URL.revokeObjectURL(url);
+}
+
 export async function deleteMedia(id) {
   if (!id) return;
   if (urlCache.has(id)) {
