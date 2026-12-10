@@ -96,11 +96,12 @@ function memoMediaHtml(memo) {
           const name = esc(attachment.name || (attachment.kind === 'video' ? '视频' : '图片'));
           if (attachment.kind === 'video') {
             return `
-              <figure class="memo-media-item memo-media-video" data-media-frame="${esc(attachment.id)}">
-                <video data-media-id="${esc(attachment.id)}" controls playsinline preload="metadata" title="${name}"></video>
+              <button type="button" class="memo-media-item memo-media-video" data-preview-media="${esc(attachment.id)}" data-media-frame="${esc(attachment.id)}" title="播放 ${name}">
+                <video data-media-id="${esc(attachment.id)}" muted playsinline preload="metadata"></video>
+                <span class="memo-media-play" aria-hidden="true">${icon('play', 20)}</span>
                 <span class="memo-media-fallback">${icon('video', 20)}视频加载中…</span>
                 ${attachment.duration ? `<span class="memo-media-duration">${formatMediaDuration(attachment.duration)}</span>` : ''}
-              </figure>`;
+              </button>`;
           }
           return `
             <button type="button" class="memo-media-item memo-media-image" data-preview-media="${esc(attachment.id)}" title="${name}">
@@ -192,8 +193,18 @@ function closeLightbox() {
     lightboxKeyHandler = null;
   }
   if (!lightboxEl) return;
+  const video = lightboxEl.querySelector('video');
+  if (video) {
+    try {
+      video.pause();
+      video.removeAttribute('src');
+    } catch (_) {
+      /* 忽略停止播放失败 */
+    }
+  }
   lightboxEl.remove();
   lightboxEl = null;
+  document.body.classList.remove('lightbox-open');
 }
 
 function openLightbox(url, kind, name) {
@@ -201,10 +212,12 @@ function openLightbox(url, kind, name) {
   closeLightbox();
   const overlay = document.createElement('div');
   overlay.className = 'memo-lightbox';
+  if (kind === 'video') overlay.classList.add('memo-lightbox-video-mode');
+  const label = esc(name || (kind === 'video' ? '随记视频' : '随记图片'));
   const media =
     kind === 'video'
-      ? `<video src="${url}" controls autoplay playsinline></video>`
-      : `<img src="${url}" alt="${esc(name || '随记图片')}" />`;
+      ? `<video class="memo-lightbox-media" src="${url}" controls autoplay playsinline webkit-playsinline preload="auto" aria-label="${label}"></video>`
+      : `<img class="memo-lightbox-media" src="${url}" alt="${label}" />`;
   overlay.innerHTML = `
     <button type="button" class="memo-lightbox-close" aria-label="关闭">${icon('x', 20)}</button>
     <div class="memo-lightbox-body">${media}</div>
@@ -214,6 +227,13 @@ function openLightbox(url, kind, name) {
   });
   lightboxEl = overlay;
   document.body.appendChild(overlay);
+  document.body.classList.add('lightbox-open');
+  const video = overlay.querySelector('video');
+  if (video) {
+    // 用户点击才打开，允许带声音自动播放；被系统策略拦截时保留控制条。
+    const attempt = video.play();
+    if (attempt && typeof attempt.catch === 'function') attempt.catch(() => {});
+  }
   lightboxBackUnregister = registerBackHandler(() => {
     closeLightbox();
     return true;

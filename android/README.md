@@ -4,8 +4,9 @@
 
 - 任务、番茄钟、随记、统计、设置与提醒全部可用。
 - 随记支持精确到分钟的时间、按月归档日历、完成任务自动随记，以及每日随记提醒（默认 23:00，可在设置中调整）。
-- 提醒只保存在应用内的消息铃铛中，不会推送到任何外部服务。
-- 随记可添加图片 / 视频，也可直接调用系统相机拍照、录像；图片会自动压缩，视频限制在 50MB 内。
+- 提醒通过 Android 系统通知送达，由 `AlarmManager` 排期，应用退到后台或关闭后仍会按时弹出；提醒计划只保存在本机，不会推送到任何外部服务。
+- 随记可添加图片 / 视频，视频点击后在全屏浮层中播放；也可直接调用系统相机拍照、录像，图片会自动压缩，视频限制在 50MB 内。
+- 设置中可从 GitHub Releases 检查、下载并覆盖安装新版本，不需要手动传 APK。
 - 文字数据保存在 WebView `localStorage`，图片视频保存在 IndexedDB。
 - 通过 WebDAV 手动按月份备份到网盘或 NAS，不再提供 JSON 导出 / 导入界面。
 - 卸载应用会删除本机数据，请先在设置中备份到网盘。
@@ -21,8 +22,8 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 输出：
 
 ```text
-release/focusbox-android-1.4.1.apk
-release/focusbox-android-1.4.1.apk.sha256
+release/focusbox-android-1.5.0.apk
+release/focusbox-android-1.5.0.apk.sha256
 ```
 
 脚本会自动使用 `.tools/jdk` 与 `.tools/android-sdk`，也支持通过 `JAVA_HOME`、`ANDROID_SDK_ROOT` 指定。签名沿用仓库内的 `keystore/focusbox.jks`，因此可以覆盖安装旧版本。
@@ -58,8 +59,10 @@ release/focusbox-android-1.4.1.apk.sha256
 ## 原生实现说明
 
 - `assets/bridge/native-bridge.js` 在页面加载前接管 `/api/*` 请求，交给 `local-api.js` 在 WebView 内响应。
-- `local-api.js` 负责本地数据、月度快照、合并恢复与按月删除。
+- `local-api.js` 负责本地数据、月度快照、合并恢复、按月删除，以及 `/api/notifications/plan` 提醒计划。
+- `Reminders` 把提醒计划保存到 `SharedPreferences`，用 `AlarmManager` 排期；`ReminderReceiver` 到点调用 `NotificationManager` 弹出系统通知，`RescheduleReceiver` 在开机、应用更新与时区变化后重建闹钟。
 - `MainActivity` 通过原始 Socket 实现 WebDAV 的 `PROPFIND` / `MKCOL` / `PUT` / `GET`，绕过 WebView 的跨域限制；媒体上传按分块从 JavaScript 传给原生层，下载先落到缓存目录再交给前端写入 IndexedDB。
+- `Updater` 读取 GitHub Releases API，下载 APK 到缓存目录并用 `PackageManager` 校验包名 / 版本，再通过只读的 `UpdateFileProvider` 交给系统安装器。
 - HTTPS 使用系统证书并校验主机名；使用自签名证书时请改用受信任证书或局域网 `http://` 地址。
 - `android:usesCleartextTraffic="true"` 仅用于用户主动配置的局域网 WebDAV 地址。
 - `android:allowBackup="false"`，系统云备份不会带上本机数据。

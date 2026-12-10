@@ -1,6 +1,7 @@
 import { api } from './api.js';
 import { bus } from './bus.js';
 import { toast } from './components.js';
+import { cancelTimerReminder, scheduleTimerReminder } from './native.js';
 import { formatClock, modeMeta } from './utils.js';
 
 export const DEFAULT_SETTINGS = Object.freeze({
@@ -124,6 +125,10 @@ function elapsedSeconds() {
 // 把计时结束时间保存到本机，页面关闭后也能记住番茄结束时间。
 function syncServerReminder() {
   if (!state.running || !state.endAt) return;
+  if (settings.remindersEnabled === false || settings.pomodoroRemindersEnabled === false) {
+    cancelTimerReminder();
+    return;
+  }
   api
     .post('/api/notifications/pomodoro/sync', {
       endAt: new Date(state.endAt).toISOString(),
@@ -136,9 +141,22 @@ function syncServerReminder() {
     .catch(() => {
       /* 提醒同步失败不影响计时 */
     });
+
+  // 原生闹钟：应用退到后台或关闭后，仍由系统在结束时弹出通知。
+  const isFocus = state.mode === 'focus';
+  const minutes = Math.max(1, Math.round(state.duration / 60));
+  scheduleTimerReminder(
+    state.endAt,
+    isFocus ? '专注完成' : '休息结束',
+    isFocus
+      ? `已完成 ${minutes} 分钟专注${state.taskTitle ? `：${state.taskTitle}` : ''}，起来活动一下吧。`
+      : '休息好啦，准备开始下一轮专注。',
+    '#/pomodoro'
+  );
 }
 
 function clearServerReminder() {
+  cancelTimerReminder();
   api.delete('/api/notifications/pomodoro/sync').catch(() => {
     /* 忽略提醒取消失败 */
   });

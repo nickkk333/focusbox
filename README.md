@@ -13,10 +13,12 @@
 最新安装包：
 
 ```text
-release/focusbox-android-1.4.1.apk
+release/focusbox-android-1.5.0.apk
 ```
 
 把 APK 传到手机安装，允许「安装未知来源应用」即可。应用最低支持 Android 7.0（API 24）。
+
+安装后可以直接在「设置 → 应用更新」里检查 GitHub Releases 上的新版本，下载后由系统安装器覆盖安装，不需要再手动传 APK。覆盖安装不会清除本机数据。
 
 ## 功能特点
 
@@ -41,7 +43,7 @@ release/focusbox-android-1.4.1.apk
 - 自定义专注时长、休息时长与长休息间隔
 - 每日专注目标与进度环
 - 自动开始休息 / 自动开始下一轮专注
-- 完成提示音与应用内提醒
+- 完成提示音与系统通知
 - 计时状态写入 `localStorage`，刷新页面后可恢复
 - 完成或提前结束的专注会记录到本机统计
 
@@ -49,7 +51,9 @@ release/focusbox-android-1.4.1.apk
 - 应用内消息中心：右上角铃铛显示未读数，支持全部已读与单条删除
 - 任务截止提醒、每日打卡提醒、每日待办汇总、每日随记提醒与番茄结束提醒
 - 提醒时间与时区均可在「设置 → 消息提醒」中调整
-- 所有提醒只保存在应用内消息铃铛中，不会推送到任何外部服务
+- 提醒通过 Android 系统通知送达，由 `AlarmManager` 在后台定时触发；应用退到后台或关闭后仍会按设定时间弹出
+- 首次启动会请求通知权限；Android 13+ 需允许「通知」，部分系统还需要允许自启动才能稳定收到提醒
+- 所有提醒计划只保存在这台手机上，不会上传或推送到任何外部服务
 
 ### 随记
 - Markdown 渲染：标题、加粗、斜体、删除线、高亮、行内代码、代码块、引用、列表、任务列表、链接
@@ -67,7 +71,7 @@ release/focusbox-android-1.4.1.apk
 
 ### 设置与数据
 - 主题：浅色 / 深色 / 跟随系统
-- 番茄钟参数、通知开关与应用内提醒
+- 番茄钟参数、系统通知开关与提醒设置
 - WebDAV 网盘备份与按月恢复
 - 按月删除本机随记及其图片视频
 - 一键恢复初始示例数据
@@ -98,11 +102,32 @@ release/focusbox-android-1.4.1.apk
 
 「备份目录」是相对 WebDAV 地址的路径，并且必须可写。部分 NAS（例如飞牛 fnOS）只把共享目录开放为可写，WebDAV 根目录本身不能新建文件夹：此时把地址填到共享目录（如 `http://nas:5005/Folder`）、目录填 `FocusBox`，或地址填根、目录填 `Folder/FocusBox`。「测试连接」会同时检查备份目录能否创建，失败时会提示如何调整。
 
+## 应用更新（GitHub Releases）
+
+应用内更新读取本仓库的 GitHub Releases：
+
+1. 在「设置 → 应用更新」点击「检查更新」。
+2. 发现新版本后点击「下载并安装」，APK 会下载到应用缓存。
+3. 系统安装器打开后确认覆盖安装；Android 8+ 需要允许「专注盒子」安装未知应用。
+4. 覆盖安装沿用同一个签名，`localStorage` 与 IndexedDB 中的数据会保留。
+
+发布新版本：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File android\build.ps1
+powershell -ExecutionPolicy Bypass -File scripts\publish-release.ps1
+```
+
+发布脚本会读取 `AndroidManifest.xml` 中的版本号，创建 `v1.5.0` 形式的 Release，并上传 APK 与 SHA-256 校验文件。请务必使用仓库内的 `android/keystore/focusbox.jks` 签名，否则系统会拒绝覆盖安装。
+
+应用内更新只接受 `https://github.com/...` 的 APK 地址，并在安装前用 `PackageManager` 校验包名与版本号；不会自动静默安装，仍由用户在系统安装器中确认。
+
 ## 数据保存位置
 
 - 文字数据与设置：WebView `localStorage` 中的 `focusbox.local.v2`。
 - 图片与视频：WebView IndexedDB 的 `focusbox-media / files`。
 - WebDAV 配置：`localStorage` 中的 `focusbox.backup.webdav.v1`。
+- 系统提醒计划：原生 `SharedPreferences` 中的 `focusbox.reminders`，只保存未来几天的提醒时间与文案。
 - 应用声明 `android:allowBackup="false"`，系统云备份不会带走本机数据。卸载应用会删除全部本地数据，请先备份到网盘。
 
 ## 构建
@@ -116,8 +141,8 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 输出：
 
 ```text
-release/focusbox-android-1.4.1.apk
-release/focusbox-android-1.4.1.apk.sha256
+release/focusbox-android-1.5.0.apk
+release/focusbox-android-1.5.0.apk.sha256
 ```
 
 构建时会：

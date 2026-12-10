@@ -1,12 +1,16 @@
 package com.nickkk333.focusbox;
 
+import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.util.Base64;
@@ -84,13 +88,16 @@ public class MainActivity extends Activity {
     private static final int REQUEST_FILE_CHOOSER = 1001;
     private static final int REQUEST_CAPTURE_IMAGE = 1003;
     private static final int REQUEST_CAPTURE_VIDEO = 1004;
+    private static final int REQUEST_NOTIFICATIONS = 1005;
+    private static final String PREFS = "focusbox.prefs";
+    private static final String PREF_NOTIFICATION_ASKED = "notification_permission_asked";
     private static final int MENU_REFRESH = 1;
     private static final long MAX_CAPTURE_BYTES = 50L * 1024 * 1024;
     private static final int WEBDAV_CONNECT_TIMEOUT = 20000;
     private static final int WEBDAV_DEFAULT_READ_TIMEOUT = 180000;
     private static final int WEBDAV_TEXT_LIMIT = 4 * 1024 * 1024;
     private static final int MAX_REDIRECTS = 5;
-    private static final String USER_AGENT = "FocusBoxAndroid/1.4.0";
+    private static final String USER_AGENT = "FocusBoxAndroid/1.5.0";
 
     // 仅本地调试时改为 true，正式 APK 保持 false。
     private static final boolean WEBVIEW_DEBUG = false;
@@ -104,12 +111,17 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private String captureFileName;
     private String captureKind;
+    private String pendingLink;
+    private boolean updateDownloading = false;
     private final Map<String, WebdavUpload> webdavUploads = new ConcurrentHashMap<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         WebView.setWebContentsDebuggingEnabled(WEBVIEW_DEBUG);
+        Reminders.ensureChannel(this);
+        Reminders.reschedule(this);
+        pendingLink = linkFromIntent(getIntent());
         showWebScreen();
     }
 
@@ -171,7 +183,7 @@ public class MainActivity extends Activity {
         // 首页由 assets 动态生成，配置变更后必须拿到新版本
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setMediaPlaybackRequiresUserGesture(true);
-        settings.setUserAgentString(settings.getUserAgentString() + " FocusBoxAndroid/1.1.2");
+        settings.setUserAgentString(settings.getUserAgentString() + " FocusBoxAndroid/1.5.0");
 
         webView.setBackgroundColor(Color.WHITE);
         webView.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
@@ -197,6 +209,8 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 if (progressBar != null) progressBar.setVisibility(View.GONE);
                 if (!errorShown) hideError();
+                dispatchPendingLink();
+                maybeRequestNotificationPermission();
             }
 
             @Override
@@ -567,6 +581,122 @@ public class MainActivity extends Activity {
                         if (file.getCanonicalPath().startsWith(base)) {
                             //noinspection ResultOfMethodCallIgnored
                             file.delete();
+                        }
+                    } catch (Exception ignored) {
+                    }
+                }
+            }).start();
+        }
+
+        /* ---------------- 系统通知与定时提醒 ---------------- */
+
+        @JavascriptInterface
+        public String notificationStatus() {
+            return Reminders.statusJson(MainActivity.this);
+        }
+
+        @JavascriptInterface
+        public void requestNotificationPermission() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    requestNotificationPermissionInternal();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void showNotification(String id, String title, String body, String link) {
+            Reminders.showNow(MainActivity.this, id, title, body, link);
+        }
+
+        @JavascriptInterface
+        public void openNotificationSettings() {
+            runOnUiThread(new Runnable() {
+                @Override
+                public void run() {
+                    openNotificationSettingsInternal();
+                }
+            });
+        }
+
+        /** 接收未来几天的提醒计划，交给 AlarmManager 排期。 */
+        @JavascriptInterface
+        public void syncReminders(String planJson) {
+            Reminders.sync(MainActivity.this, planJson);
+        }
+
+        @JavascriptInterface
+        public void scheduleTimerReminder(long atMillis, String title, String body, String link) {
+            Reminders.scheduleTimer(MainActivity.this, atMillis, title, body, link);
+        }
+
+        @JavascriptInterface
+        public void cancelTimerReminder() {
+            Reminders.cancelTimer(MainActivity.this);
+        }
+
+        /* ---------------- GitHub 更新 ---------------- */
+
+        @JavascriptInterface
+        public void checkUpdate() {
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    final String result = Updater.check(MainActivity.this);
+                    postUpdateResult(result);
+                }
+            }).start();
+        }
+
+        @JavascriptInterface
+        public void installUpdate(final String url, final String versionName) {
+            if (!Updater.canInstall(MainActivity.this)) {
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        openInstallPermissionSettings();
+                        postUpdateResult("{\"ok\":false,\"needsPermission\":true,"
+                                + "\"error\":\"请允许专注盒子安装未知应用后重试\"}");
+                    }
+                });
+                return;
+            }
+            synchronized (MainActivity.this) {
+                if (updateDownloading) {
+                    postUpdateResult("{\"ok\":false,\"error\":\"更新正在下载中\"}");
+                    return;
+                }
+                updateDownloading = true;
+            }
+            new Thread(new Runnable() {
+                @Override
+                public void run() {
+                    String result;
+                    try {
+                        result = Updater.download(MainActivity.this, url, versionName,
+                                new Updater.Progress() {
+                                    @Override
+                                    public void onProgress(int percent, long downloaded, long total) {
+                                        postUpdateProgress(percent, downloaded, total);
+                                    }
+                                });
+                    } finally {
+                        synchronized (MainActivity.this) {
+                            updateDownloading = false;
+                        }
+                    }
+                    postUpdateResult(result);
+                    try {
+                        JSONObject parsed = new JSONObject(result);
+                        if (parsed.optBoolean("ok", false)) {
+                            final String fileName = parsed.optString("fileName", "");
+                            runOnUiThread(new Runnable() {
+                                @Override
+                                public void run() {
+                                    launchUpdateInstaller(fileName);
+                                }
+                            });
                         }
                     } catch (Exception ignored) {
                     }
@@ -1046,6 +1176,132 @@ public class MainActivity extends Activity {
         });
     }
 
+    /* ------------------------------------------------------------------ *
+     * 通知权限、通知点击跳转与 GitHub 更新
+     * ------------------------------------------------------------------ */
+
+    private String linkFromIntent(Intent intent) {
+        if (intent == null) return null;
+        String link = intent.getStringExtra(Reminders.EXTRA_LINK);
+        return link == null || link.trim().isEmpty() ? null : link.trim();
+    }
+
+    private void dispatchPendingLink() {
+        if (webView == null || pendingLink == null) return;
+        final String link = pendingLink;
+        pendingLink = null;
+        webView.evaluateJavascript(
+                "(function(){try{location.hash=" + JSONObject.quote(link) + ";}catch(e){}})()",
+                null);
+    }
+
+    private void requestNotificationPermissionInternal() {
+        if (Build.VERSION.SDK_INT < 33) {
+            notifyJs("window.__focusboxNotificationPermissionResult", "true");
+            return;
+        }
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED) {
+            notifyJs("window.__focusboxNotificationPermissionResult", "true");
+            return;
+        }
+        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                REQUEST_NOTIFICATIONS);
+    }
+
+    /** 首次进入应用时询问一次通知权限，之后的提醒才能显示在系统通知栏。 */
+    private void maybeRequestNotificationPermission() {
+        if (Build.VERSION.SDK_INT < 33) return;
+        if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                == PackageManager.PERMISSION_GRANTED) return;
+        SharedPreferences prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
+        if (prefs.getBoolean(PREF_NOTIFICATION_ASKED, false)) return;
+        prefs.edit().putBoolean(PREF_NOTIFICATION_ASKED, true).apply();
+        requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS},
+                REQUEST_NOTIFICATIONS);
+    }
+
+    private void notifyJs(String functionName, String argument) {
+        if (webView == null) return;
+        webView.evaluateJavascript(
+                "(function(){try{" + functionName + "&&" + functionName + "(" + argument
+                        + ");}catch(e){}})()",
+                null);
+    }
+
+    private void openNotificationSettingsInternal() {
+        try {
+            Intent intent = new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, getPackageName());
+            startActivity(intent);
+        } catch (Exception error) {
+            try {
+                startActivity(new Intent(
+                        android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (Exception ignored) {
+                Toast.makeText(this, "请到系统设置中允许专注盒子发送通知", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    private void openInstallPermissionSettings() {        if (Build.VERSION.SDK_INT < 26) return;
+        try {
+            Intent intent = new Intent(
+                    android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(intent);
+        } catch (Exception error) {
+            try {
+                startActivity(new Intent(
+                        android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES));
+            } catch (Exception ignored) {
+                Toast.makeText(this, "请到系统设置中允许安装未知应用", Toast.LENGTH_LONG).show();
+            }
+        }
+    }
+
+    private void launchUpdateInstaller(String fileName) {
+        if (fileName == null || fileName.isEmpty()) return;
+        Uri uri = UpdateFileProvider.uriFor(fileName);
+        Intent intent = new Intent(Intent.ACTION_VIEW);
+        intent.setDataAndType(uri, "application/vnd.android.package-archive");
+        intent.setClipData(android.content.ClipData.newRawUri("update", uri));
+        intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(intent);
+        } catch (ActivityNotFoundException error) {
+            Toast.makeText(this, "没有找到系统安装器", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void postUpdateProgress(final int percent, final long downloaded, final long total) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (webView == null) return;
+                String script = "(function(){try{window.__focusboxUpdateProgress&&"
+                        + "window.__focusboxUpdateProgress(" + percent + "," + downloaded + ","
+                        + total + ");}catch(e){}})()";
+                webView.evaluateJavascript(script, null);
+            }
+        });
+    }
+
+    private void postUpdateResult(final String resultJson) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                if (webView == null) return;
+                String script = "(function(){try{window.__focusboxUpdateResult&&"
+                        + "window.__focusboxUpdateResult("
+                        + JSONObject.quote(resultJson == null ? "{}" : resultJson)
+                        + ");}catch(e){}})()";
+                webView.evaluateJavascript(script, null);
+            }
+        });
+    }
+
     private void closeQuietly(Socket socket) {
         if (socket == null) return;
         try {
@@ -1123,6 +1379,27 @@ public class MainActivity extends Activity {
             return true;
         }
         return super.onOptionsItemSelected(item);
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        String link = linkFromIntent(intent);
+        if (link != null) {
+            pendingLink = link;
+            dispatchPendingLink();
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions,
+                                           int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode != REQUEST_NOTIFICATIONS) return;
+        boolean granted = grantResults.length > 0
+                && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+        notifyJs("window.__focusboxNotificationPermissionResult", String.valueOf(granted));
     }
 
     @Override

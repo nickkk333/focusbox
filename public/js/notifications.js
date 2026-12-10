@@ -2,6 +2,7 @@ import { api, withQuery } from './api.js';
 import { bus } from './bus.js';
 import { icon } from './icons.js';
 import { toast, registerBackHandler } from './components.js';
+import { syncReminderPlan } from './native.js';
 import { esc, relativeTime } from './utils.js';
 
 const KIND_META = {
@@ -29,6 +30,27 @@ let panel = null;
 let listEl = null;
 let dotEl = null;
 let readAllBtn = null;
+let planTimer = null;
+let lastPlanSync = 0;
+
+/**
+ * 把提醒计划同步给 Android 原生层（AlarmManager）。
+ * 任务、随记变化后调用，避免刚新建的任务没有被排进系统提醒。
+ */
+function schedulePlanSync(force = false) {
+  if (force) {
+    lastPlanSync = Date.now();
+    syncReminderPlan().catch(() => {});
+    return;
+  }
+  if (planTimer) return;
+  const wait = Math.max(0, 60000 - (Date.now() - lastPlanSync));
+  planTimer = setTimeout(() => {
+    planTimer = null;
+    lastPlanSync = Date.now();
+    syncReminderPlan().catch(() => {});
+  }, Math.min(wait, 3000));
+}
 
 export function configureNotifications(next = {}) {
   config = { ...config, ...next };
@@ -105,6 +127,7 @@ async function refresh({ silent = true, announce = true } = {}) {
     updateBadge();
     renderList();
     if (readAllBtn) readAllBtn.disabled = unread === 0;
+    schedulePlanSync();
   } catch (error) {
     if (!silent) console.warn('[focusbox] 读取提醒失败：', error);
   }
@@ -201,8 +224,11 @@ export function initNotifications() {
   });
 
   bus.on('notifications-refresh', (options) => refresh(options || {}));
+  bus.on('settings-changed', () => schedulePlanSync(true));
+  bus.on('badges-refresh', () => schedulePlanSync());
 
   refresh({ silent: false });
+  schedulePlanSync(true);
   pollTimer = setInterval(() => {
     if (document.visibilityState === 'visible') refresh();
   }, POLL_INTERVAL_MS);

@@ -6,6 +6,13 @@ import { applyTheme } from '../theme.js';
 import { esc } from '../utils.js';
 import { clearMedia } from '../media.js';
 import {
+  getNotificationStatus,
+  openNotificationSettings,
+  requestNotificationPermission,
+  showSystemNotification,
+} from '../native.js';
+import { checkForUpdate, installUpdate, updaterAvailable } from '../updater.js';
+import {
   loadWebdavConfig,
   saveWebdavConfig,
   testWebdav,
@@ -121,7 +128,7 @@ export async function render(container) {
             ${switchControl('autoStartBreaks', currentSettings.autoStartBreaks, '专注结束后自动开始休息')}
             ${switchControl('autoStartFocus', currentSettings.autoStartFocus, '休息结束后自动开始下一轮专注')}
             ${switchControl('soundEnabled', currentSettings.soundEnabled, '计时结束时播放提示音')}
-            ${switchControl('notificationsEnabled', currentSettings.notificationsEnabled, '计时结束时发送桌面通知')}
+            ${switchControl('notificationsEnabled', currentSettings.notificationsEnabled, '计时结束时发送系统通知')}
           </div>
           <div class="settings-actions">
             <span class="hint">修改后点击保存，正在进行的计时不会受影响</span>
@@ -140,12 +147,12 @@ export async function render(container) {
         </div>
         <form id="reminder-settings" class="form-stack">
           <div class="switch-list">
-            ${switchControl('remindersEnabled', currentSettings.remindersEnabled, '启用每日提醒（应用内消息）')}
+            ${switchControl('remindersEnabled', currentSettings.remindersEnabled, '启用每日提醒（Android 系统通知）')}
             ${switchControl('taskRemindersEnabled', currentSettings.taskRemindersEnabled, '任务截止提醒：汇总今天到期和已逾期的任务')}
             ${switchControl('dailyCheckinEnabled', currentSettings.dailyCheckinEnabled, '每日打卡提醒：提醒尚未打卡的每日任务')}
             ${switchControl('dailyDigestEnabled', currentSettings.dailyDigestEnabled, '每日待办汇总：晚间汇总当天进度')}
             ${switchControl('memoReminderEnabled', currentSettings.memoReminderEnabled, '每日随记提醒：当天还没有写随记时提醒')}
-            ${switchControl('pomodoroRemindersEnabled', currentSettings.pomodoroRemindersEnabled, '番茄结束提醒：计时结束时推送消息')}
+            ${switchControl('pomodoroRemindersEnabled', currentSettings.pomodoroRemindersEnabled, '番茄结束提醒：计时结束时推送系统通知')}
           </div>
           <div class="field-grid">
             <label class="field">
@@ -171,11 +178,12 @@ export async function render(container) {
           </div>
           <div class="setting-note">
             <span class="settings-icon small">${icon('info', 16)}</span>
-            <p>所有提醒只保存在应用内的消息铃铛中，不会推送到任何外部服务。每日随记提醒默认在 23:00 触发，当天已经写过随记则不再提醒。</p>
+            <p>提醒由 Android 系统通知送达：即使应用退到后台或关闭，也会在设定时间弹出。首次使用需要允许通知权限。</p>
           </div>
           <div class="settings-actions">
-            <span class="hint">应用内定时检查；番茄提醒需要页面保持打开。</span>
+            <span class="hint" id="notification-status-text">正在检查系统通知权限…</span>
             <div class="settings-buttons">
+              <button type="button" class="btn btn-soft" id="enable-notifications">开启系统通知</button>
               <button type="button" class="btn btn-soft" id="test-notification">发送测试提醒</button>
               <button type="submit" class="btn btn-primary">保存提醒设置</button>
             </div>
@@ -302,7 +310,7 @@ export async function render(container) {
           <span class="about-logo">${LOGO_SVG}</span>
           <div>
             <h3>专注盒子</h3>
-            <p>版本 v1.4.1 · 简体中文</p>
+            <p>版本 v1.5.0 · 简体中文</p>
           </div>
         </div>
         <p class="about-desc">
@@ -330,6 +338,16 @@ export async function render(container) {
           <div>
             <strong>技术栈</strong>
             <p>Android 离线应用 + 原生 WebView，数据保存在本机，通过 WebDAV 备份到网盘或 NAS。</p>
+          </div>
+        </div>
+        <div class="divider"></div>
+        <div class="data-actions" id="update-section">
+          <div class="data-action-row">
+            <div>
+              <strong>应用更新</strong>
+              <p id="update-status">可从 GitHub 直接下载新版本并覆盖安装，本机数据不会丢失。</p>
+            </div>
+            <button type="button" class="btn btn-soft" id="check-update">检查更新</button>
           </div>
         </div>
         <p class="about-foot">本项目为学习与自用目的实现，遵循 MIT 许可证。向上述优秀开源项目致敬。</p>
@@ -422,13 +440,66 @@ export async function render(container) {
     }
   });
 
+  const notificationStatusText = container.querySelector('#notification-status-text');
+  const enableNotificationsButton = container.querySelector('#enable-notifications');
+
+  function renderNotificationStatus() {
+    if (!notificationStatusText || !document.body.contains(notificationStatusText)) return;
+    const status = getNotificationStatus();
+    if (!status) {
+      notificationStatusText.textContent = '系统通知仅在 Android 应用内可用';
+      if (enableNotificationsButton) enableNotificationsButton.hidden = true;
+      return;
+    }
+    if (enableNotificationsButton) enableNotificationsButton.hidden = Boolean(status.notifications);
+    const exact = status.exactAlarms !== false;
+    notificationStatusText.textContent = status.notifications
+      ? `系统通知已开启 · 关闭应用后仍会按时提醒${exact ? '' : '（系统限制了精确闹钟，提醒可能稍有延后）'}`
+      : '系统通知权限未开启，提醒无法显示在通知栏';
+  }
+
+  renderNotificationStatus();
+  enableNotificationsButton?.addEventListener('click', async () => {
+    enableNotificationsButton.disabled = true;
+    const granted = await requestNotificationPermission();
+    enableNotificationsButton.disabled = false;
+    renderNotificationStatus();
+    if (granted) {
+      toast('系统通知已开启', 'success', 3200);
+    } else {
+      openNotificationSettings();
+      toast('请在系统设置中允许专注盒子发送通知', 'error', 4200);
+    }
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') renderNotificationStatus();
+  });
+
   container.querySelector('#test-notification').addEventListener('click', async (event) => {
     const button = event.currentTarget;
     button.disabled = true;
     try {
+      let status = getNotificationStatus();
+      if (status && !status.notifications) {
+        await requestNotificationPermission();
+        status = getNotificationStatus();
+        renderNotificationStatus();
+      }
       await api.post('/api/notifications/test');
+      const delivered =
+        Boolean(status && status.notifications) &&
+        showSystemNotification(
+          `test-${Date.now()}`,
+          '测试提醒',
+          '如果你看到这条通知，说明系统提醒已经配置成功。',
+          '#/settings'
+        );
       bus.emit('notifications-refresh', { announce: false });
-      toast('测试提醒已写入应用内消息', 'success', 4000);
+      toast(
+        delivered ? '测试通知已发送，请查看系统通知栏' : '测试提醒已写入应用内消息',
+        delivered ? 'success' : 'info',
+        4200
+      );
     } catch (error) {
       toast(error.message, 'error');
     } finally {
@@ -461,6 +532,68 @@ export async function render(container) {
       toast(error.message, 'error');
     }
   });
+
+  const updateStatus = container.querySelector('#update-status');
+  const checkUpdateButton = container.querySelector('#check-update');
+  let pendingUpdate = null;
+
+  function setUpdateStatus(message) {
+    if (updateStatus) updateStatus.textContent = message;
+  }
+
+  if (!updaterAvailable()) {
+    if (checkUpdateButton) checkUpdateButton.hidden = true;
+    setUpdateStatus('应用内更新仅在 Android 安装包中可用，当前版本为 v1.5.0。');
+  } else {
+    checkUpdateButton.addEventListener('click', async () => {
+      if (pendingUpdate) {
+        const target = pendingUpdate;
+        checkUpdateButton.disabled = true;
+        checkUpdateButton.textContent = '下载中…';
+        setUpdateStatus('正在下载更新安装包…');
+        const result = await installUpdate(target.url, target.latestVersion, {
+          onProgress(progress) {
+            const percent = Number(progress?.percent);
+            setUpdateStatus(
+              percent >= 0 ? `正在下载更新… ${percent}%` : '正在下载更新…'
+            );
+          },
+        });
+        checkUpdateButton.disabled = false;
+        if (result.ok) {
+          pendingUpdate = null;
+          checkUpdateButton.textContent = '检查更新';
+          setUpdateStatus('安装包已下载，请在系统安装器中确认覆盖安装。');
+        } else if (result.needsPermission) {
+          checkUpdateButton.textContent = '下载并安装';
+          setUpdateStatus(result.error || '请允许安装未知应用后重试。');
+        } else {
+          checkUpdateButton.textContent = '下载并安装';
+          setUpdateStatus(`更新失败：${result.error || '请稍后重试'}`);
+        }
+        return;
+      }
+
+      checkUpdateButton.disabled = true;
+      checkUpdateButton.textContent = '检查中…';
+      setUpdateStatus('正在从 GitHub 检查最新版本…');
+      const result = await checkForUpdate();
+      checkUpdateButton.disabled = false;
+      checkUpdateButton.textContent = '检查更新';
+      if (!result.ok) {
+        setUpdateStatus(`检查更新失败：${result.error || '网络不可用'}`);
+        return;
+      }
+      if (!result.available) {
+        setUpdateStatus(`已是最新版本 v${result.currentVersion || '1.5.0'}。`);
+        return;
+      }
+      pendingUpdate = result;
+      checkUpdateButton.textContent = '下载并安装';
+      const size = Number(result.size) > 0 ? ` · ${(Number(result.size) / 1024 / 1024).toFixed(1)} MB` : '';
+      setUpdateStatus(`发现新版本 v${result.latestVersion}（当前 v${result.currentVersion}）${size}。`);
+    });
+  }
 
   const webdavForm = container.querySelector('#webdav-form');
   const backupStatus = container.querySelector('#backup-status');

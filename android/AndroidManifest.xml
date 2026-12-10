@@ -1,13 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.nickkk333.focusbox"
-    android:versionCode="18"
-    android:versionName="1.4.1">
+    android:versionCode="19"
+    android:versionName="1.5.0">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
-    <!-- 应用本身完全离线；网络权限仅用于用户主动触发的 WebDAV 备份 / 恢复。 -->
+    <!-- 应用本身完全离线；网络权限仅用于用户主动触发的 WebDAV 备份 / 恢复与 GitHub 更新检查。 -->
     <uses-permission android:name="android.permission.INTERNET" />
+
+    <!-- 本机系统通知与定时提醒（关闭应用后仍能收到）。 -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission
+        android:name="android.permission.SCHEDULE_EXACT_ALARM"
+        android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+
+    <!-- 从 GitHub 下载新版本后调用系统安装器。 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Android 11+ 需要声明才能查询相机 / 录像应用，用于授予写入临时文件的权限。 -->
     <queries>
@@ -39,9 +51,30 @@
             </intent-filter>
         </activity>
 
+        <receiver
+            android:name=".ReminderReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".RescheduleReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
         <provider
             android:name=".CaptureFileProvider"
             android:authorities="com.nickkk333.focusbox.capture"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <provider
+            android:name=".UpdateFileProvider"
+            android:authorities="com.nickkk333.focusbox.updates"
             android:exported="false"
             android:grantUriPermissions="true" />
     </application>

@@ -11,7 +11,7 @@
 const STORAGE_KEY = 'focusbox.local.v2';
 const NOTIFICATIONS_KEY = 'focusbox.local.notifications.v2';
 // 与 package.json / MainActivity 的发布版本一致；离线 APK 没有运行时配置文件，故内置常量。
-const VERSION = '1.4.1';
+const VERSION = '1.5.0';
 const PALETTE = ['#ef5b4c', '#f59e0b', '#2f9e79', '#4c7bf4', '#8b5cf6', '#ec4899', '#14b8a6', '#64748b'];
 const MODES = ['focus', 'short', 'long'];
 const TASK_TYPES = ['single', 'daily'];
@@ -582,9 +582,7 @@ export function createLocalApi({
     return lines.join('\n');
   }
 
-  function generateTaskDueReminder(date) {
-    const dedupeKey = `task-due:${date}`;
-    if (state.notifications.some((item) => item.dedupeKey === dedupeKey)) return;
+  function taskDueSummary(date) {
     const rows = state.tasks
       .filter(
         (task) =>
@@ -595,7 +593,7 @@ export function createLocalApi({
       )
       .sort((a, b) => String(a.dueDate).localeCompare(String(b.dueDate)) || b.priority - a.priority)
       .slice(0, 20);
-    if (!rows.length) return;
+    if (!rows.length) return null;
 
     const overdue = rows.filter((task) => task.dueDate < date).length;
     const dueToday = rows.length - overdue;
@@ -603,43 +601,55 @@ export function createLocalApi({
     if (overdue && dueToday) title = `${overdue} 个任务逾期，${dueToday} 个今天到期`;
     else if (overdue) title = `${overdue} 个任务已逾期`;
     else title = `今天有 ${dueToday} 个任务到期`;
+    return { title, body: taskLines(rows, date) };
+  }
 
+  function generateTaskDueReminder(date) {
+    const dedupeKey = `task-due:${date}`;
+    if (state.notifications.some((item) => item.dedupeKey === dedupeKey)) return;
+    const summary = taskDueSummary(date);
+    if (!summary) return;
     addNotification({
       kind: 'task',
-      title,
-      body: taskLines(rows, date),
+      title: summary.title,
+      body: summary.body,
       link: '#/tasks',
       dedupeKey,
     });
   }
 
-  function generateDailyCheckinReminder(date) {
-    const dedupeKey = `daily-checkin:${date}`;
-    if (state.notifications.some((item) => item.dedupeKey === dedupeKey)) return;
+  function dailyCheckinSummary(date) {
     const rows = state.tasks.filter(
       (task) =>
         task.taskType === 'daily' &&
         isOnDate(task, date) &&
         !state.checkins.some((checkin) => checkin.taskId === task.id && checkin.date === date)
     );
-    if (!rows.length) return;
+    if (!rows.length) return null;
 
     const lines = rows.slice(0, 5).map((task) => `· ${task.title}`);
     if (rows.length > 5) lines.push(`…另有 ${rows.length - 5} 个任务`);
-
-    addNotification({
-      kind: 'checkin',
+    return {
       title: `还有 ${rows.length} 个每日任务待打卡`,
       body: `${lines.join('\n')}\n完成后来「今日」页打个卡吧。`,
+    };
+  }
+
+  function generateDailyCheckinReminder(date) {
+    const dedupeKey = `daily-checkin:${date}`;
+    if (state.notifications.some((item) => item.dedupeKey === dedupeKey)) return;
+    const summary = dailyCheckinSummary(date);
+    if (!summary) return;
+    addNotification({
+      kind: 'checkin',
+      title: summary.title,
+      body: summary.body,
       link: '#/today',
       dedupeKey,
     });
   }
 
-  function generateDailyDigestReminder(date, timeZone) {
-    const dedupeKey = `daily-digest:${date}`;
-    if (state.notifications.some((item) => item.dedupeKey === dedupeKey)) return;
-
+  function dailyDigestSummary(date, timeZone) {
     const { startIso, endIso } = zonedDayRange(date, timeZone);
     const openTasks = state.tasks.filter(
       (task) =>
@@ -669,26 +679,36 @@ export function createLocalApi({
 
     const completed = completedTasks + checkins;
     const focusMinutes = Math.round(focusSeconds / 60);
-    if (!openTasks && !completed && !focusMinutes) return;
-
-    addNotification({
-      kind: 'digest',
+    if (!openTasks && !completed && !focusMinutes) return null;
+    return {
       title: '今日待办汇总',
       body: `待办 ${openTasks} 个 · 已完成 ${completed} 项 · 专注 ${focusMinutes} 分钟。`,
+    };
+  }
+
+  function generateDailyDigestReminder(date, timeZone) {
+    const dedupeKey = `daily-digest:${date}`;
+    if (state.notifications.some((item) => item.dedupeKey === dedupeKey)) return;
+    const summary = dailyDigestSummary(date, timeZone);
+    if (!summary) return;
+    addNotification({
+      kind: 'digest',
+      title: summary.title,
+      body: summary.body,
       link: '#/today',
       dedupeKey,
     });
   }
 
+  function hasMemoOn(date, timeZone) {
+    const { startIso, endIso } = zonedDayRange(date, timeZone);
+    return state.memos.some((memo) => memo.createdAt >= startIso && memo.createdAt < endIso);
+  }
+
   function generateMemoReminder(date, timeZone) {
     const dedupeKey = `memo-reminder:${date}`;
     if (state.notifications.some((item) => item.dedupeKey === dedupeKey)) return;
-
-    const { startIso, endIso } = zonedDayRange(date, timeZone);
-    const hasMemo = state.memos.some(
-      (memo) => memo.createdAt >= startIso && memo.createdAt < endIso
-    );
-    if (hasMemo) return;
+    if (hasMemoOn(date, timeZone)) return;
 
     addNotification({
       kind: 'memo',
@@ -697,6 +717,67 @@ export function createLocalApi({
       link: '#/memos',
       dedupeKey,
     });
+  }
+
+  /**
+   * 计算未来几天的系统通知计划（绝对时间戳），交给 Android 原生层用
+   * AlarmManager 定时触发，应用退到后台或关闭后也能收到提醒。
+   */
+  function buildReminderPlan(days) {
+    const settings = state.settings;
+    if (!settings.remindersEnabled) return { enabled: false, plan: [] };
+    const timeZone = safeTimezone(settings);
+    const horizon = clampInt(days, 1, 14, 8);
+    const current = zonedParts(nowDate(), timeZone);
+    const nowMs = nowDate().getTime();
+    const plan = [];
+
+    const push = (id, date, time, summary, link) => {
+      if (!summary || !time) return;
+      const at = zonedTimeToUtc(date, time, timeZone).getTime();
+      if (!Number.isFinite(at) || at <= nowMs + 15000) return;
+      plan.push({ id, at, title: summary.title, body: summary.body, link });
+    };
+
+    for (let offset = 0; offset < horizon; offset += 1) {
+      const date = addDays(current.date, offset);
+      if (settings.taskRemindersEnabled) {
+        push(`task-due:${date}`, date, settings.taskReminderTime, taskDueSummary(date), '#/tasks');
+      }
+      if (settings.dailyCheckinEnabled) {
+        push(
+          `daily-checkin:${date}`,
+          date,
+          settings.dailyCheckinTime,
+          dailyCheckinSummary(date),
+          '#/today'
+        );
+      }
+      if (settings.dailyDigestEnabled) {
+        push(
+          `daily-digest:${date}`,
+          date,
+          settings.dailyDigestTime,
+          dailyDigestSummary(date, timeZone),
+          '#/today'
+        );
+      }
+      if (settings.memoReminderEnabled && !hasMemoOn(date, timeZone)) {
+        push(
+          `memo-reminder:${date}`,
+          date,
+          settings.memoReminderTime,
+          {
+            title: '今天还没有写随记',
+            body: '睡前花一分钟，记下今天的一点想法、一件事或一个心情吧。',
+          },
+          '#/memos'
+        );
+      }
+    }
+
+    plan.sort((a, b) => a.at - b.at);
+    return { enabled: true, plan };
   }
 
   function checkTimerReminder() {
@@ -2323,6 +2404,7 @@ export function createLocalApi({
       if (r.length === 2 && s2 === 'read-all' && m === 'POST') {
         return ok({ ok: true, unread: markAllRead() });
       }
+      if (r.length === 2 && s2 === 'plan' && m === 'GET') return ok(buildReminderPlan(q.days));
       if (r.length === 2 && s2 === 'test' && m === 'POST') return ok(sendTestNotification());
       if (r.length === 3 && s2 === 'pomodoro' && s3 === 'sync') {
         if (m === 'POST') return ok(syncPomodoroReminder(b));
