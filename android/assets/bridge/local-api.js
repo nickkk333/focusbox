@@ -11,7 +11,7 @@
 const STORAGE_KEY = 'focusbox.local.v2';
 const NOTIFICATIONS_KEY = 'focusbox.local.notifications.v2';
 // 与 package.json / MainActivity 的发布版本一致；离线 APK 没有运行时配置文件，故内置常量。
-const VERSION = '1.5.1';
+const VERSION = '1.5.2';
 const PALETTE = ['#ef5b4c', '#f59e0b', '#2f9e79', '#4c7bf4', '#8b5cf6', '#ec4899', '#14b8a6', '#64748b'];
 const MODES = ['focus', 'short', 'long'];
 const TASK_TYPES = ['single', 'daily'];
@@ -123,10 +123,10 @@ function sanitizeAttachments(value) {
     const mime = asText(item.mime, { max: 100 }).trim().toLowerCase();
     if (!kind || !mime.startsWith(`${kind}/`)) continue;
     const name = asText(item.name, { max: 120 }).trim() || (kind === 'video' ? '视频' : '图片');
-    const size = asInt(item.size, { min: 0, max: 200 * 1024 * 1024, fallback: 0 });
+    const size = asInt(item.size, { min: 0, max: 1024 * 1024 * 1024, fallback: 0 });
     const width = asInt(item.width, { min: 0, max: 100000, fallback: 0 });
     const height = asInt(item.height, { min: 0, max: 100000, fallback: 0 });
-    const duration = Math.min(3600, Math.max(0, Number(item.duration) || 0));
+    const duration = Math.min(86400, Math.max(0, Number(item.duration) || 0));
     seen.add(id);
     attachments.push({
       id,

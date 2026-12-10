@@ -451,6 +451,60 @@
   box-shadow: none;
 }
 
+.memo-md-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-top: 8px;
+  padding-bottom: 1px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.memo-md-toolbar::-webkit-scrollbar {
+  display: none;
+}
+
+.memo-md-toolbar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  min-width: 30px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--bg-soft);
+  color: var(--text-secondary);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.memo-md-toolbar button:hover {
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.memo-md-toolbar button.md-bold {
+  font-weight: 700;
+}
+
+.memo-md-toolbar button.md-italic {
+  font-family: Georgia, serif;
+  font-style: italic;
+}
+
+.memo-md-toolbar button.md-code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 10.5px;
+}
+
+.memo-md-toolbar button.md-link {
+  padding: 0 10px;
+}
+
 .memo-composer-foot {
   display: flex;
   align-items: center;

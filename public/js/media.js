@@ -9,10 +9,8 @@
 const DB_NAME = 'focusbox-media';
 const DB_VERSION = 1;
 const STORE_NAME = 'files';
-const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
-const MAX_VIDEO_BYTES = 50 * 1024 * 1024;
-const MAX_IMAGE_EDGE = 1600;
-const IMAGE_QUALITY = 0.82;
+const MAX_IMAGE_BYTES = 100 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 1024 * 1024 * 1024;
 
 const memoryStore = new Map();
 const urlCache = new Map();
@@ -308,38 +306,6 @@ function loadImageElement(file) {
   });
 }
 
-async function compressImage(file) {
-  if (!/^image\//.test(file.type) || file.type === 'image/gif' || file.type === 'image/svg+xml') {
-    return file;
-  }
-  let image;
-  try {
-    image = await loadImageElement(file);
-  } catch (_) {
-    return file;
-  }
-  const width = image.naturalWidth || image.width;
-  const height = image.naturalHeight || image.height;
-  if (!width || !height) return file;
-  const scale = Math.min(1, MAX_IMAGE_EDGE / Math.max(width, height));
-  const targetWidth = Math.max(1, Math.round(width * scale));
-  const targetHeight = Math.max(1, Math.round(height * scale));
-  const canvas = document.createElement('canvas');
-  canvas.width = targetWidth;
-  canvas.height = targetHeight;
-  const context = canvas.getContext('2d');
-  if (!context) return file;
-  // 统一铺白底，避免透明 PNG 转 JPEG 后出现黑块。
-  context.fillStyle = '#ffffff';
-  context.fillRect(0, 0, targetWidth, targetHeight);
-  context.drawImage(image, 0, 0, targetWidth, targetHeight);
-  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', IMAGE_QUALITY));
-  if (!blob) return file;
-  if (file.size <= blob.size && file.size <= 2 * 1024 * 1024) return file;
-  const base = safeFileName(file.name, '图片').replace(/\.[^.]+$/, '');
-  return new File([blob], `${base}.jpg`, { type: 'image/jpeg', lastModified: Date.now() });
-}
-
 function probeVideo(file) {
   return new Promise((resolve) => {
     const url = URL.createObjectURL(file);
@@ -368,7 +334,7 @@ function probeVideo(file) {
 
 /**
  * 处理用户选择或拍摄到的文件，返回可直接存入随记的附件元数据。
- * 图片会等比压缩到最长边 1600px，视频原样保留并限制大小。
+ * 图片和视频均保留原始文件，不做压缩或转码，只读取尺寸与时长用于展示。
  */
 export async function prepareAttachment(file) {
   if (!(file instanceof File) && !(file instanceof Blob)) throw new Error('媒体文件无效');
@@ -382,15 +348,14 @@ export async function prepareAttachment(file) {
   let duration = null;
 
   if (kind === 'image') {
-    blob = await compressImage(file);
-    if (blob.size > MAX_IMAGE_BYTES) throw new Error('图片处理后仍然超过 12MB，请换一张');
+    if (blob.size > MAX_IMAGE_BYTES) throw new Error('单张图片不能超过 100MB');
     const image = await loadImageElement(blob).catch(() => null);
     if (image) {
       width = image.naturalWidth || image.width || null;
       height = image.naturalHeight || image.height || null;
     }
   } else {
-    if (blob.size > MAX_VIDEO_BYTES) throw new Error('视频不能超过 50MB，请拍短一点或换一个文件');
+    if (blob.size > MAX_VIDEO_BYTES) throw new Error('单个视频不能超过 1GB，请换一个文件');
     const info = await probeVideo(blob);
     width = info.width;
     height = info.height;
@@ -428,7 +393,11 @@ export function attachmentMeta(attachment) {
 
 export function formatMediaDuration(seconds) {
   const total = Math.max(0, Math.round(Number(seconds) || 0));
-  const minutes = Math.floor(total / 60);
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
   const rest = total % 60;
+  if (hours > 0) {
+    return `${hours}:${String(minutes).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
+  }
   return `${minutes}:${String(rest).padStart(2, '0')}`;
 }

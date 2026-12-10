@@ -92,12 +92,12 @@ public class MainActivity extends Activity {
     private static final String PREFS = "focusbox.prefs";
     private static final String PREF_NOTIFICATION_ASKED = "notification_permission_asked";
     private static final int MENU_REFRESH = 1;
-    private static final long MAX_CAPTURE_BYTES = 50L * 1024 * 1024;
+    private static final long MAX_CAPTURE_BYTES = 1024L * 1024 * 1024;
     private static final int WEBDAV_CONNECT_TIMEOUT = 20000;
     private static final int WEBDAV_DEFAULT_READ_TIMEOUT = 180000;
     private static final int WEBDAV_TEXT_LIMIT = 4 * 1024 * 1024;
     private static final int MAX_REDIRECTS = 5;
-    private static final String USER_AGENT = "FocusBoxAndroid/1.5.0";
+    private static final String USER_AGENT = "FocusBoxAndroid/1.5.2";
 
     // 仅本地调试时改为 true，正式 APK 保持 false。
     private static final boolean WEBVIEW_DEBUG = false;
@@ -183,7 +183,7 @@ public class MainActivity extends Activity {
         // 首页由 assets 动态生成，配置变更后必须拿到新版本
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setMediaPlaybackRequiresUserGesture(true);
-        settings.setUserAgentString(settings.getUserAgentString() + " FocusBoxAndroid/1.5.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " FocusBoxAndroid/1.5.2");
 
         webView.setBackgroundColor(Color.WHITE);
         webView.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
@@ -730,7 +730,6 @@ public class MainActivity extends Activity {
         intent.putExtra(MediaStore.EXTRA_OUTPUT, uri);
         if (video) {
             intent.putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 0);
-            intent.putExtra(MediaStore.EXTRA_DURATION_LIMIT, 90);
             intent.putExtra(MediaStore.EXTRA_SIZE_LIMIT, MAX_CAPTURE_BYTES);
         }
         int flags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION;
@@ -1452,7 +1451,7 @@ public class MainActivity extends Activity {
             if (file.length() > MAX_CAPTURE_BYTES) {
                 //noinspection ResultOfMethodCallIgnored
                 file.delete();
-                notifyCaptureResult(kind, null, null, "拍摄文件超过 50MB，请拍短一点");
+                notifyCaptureResult(kind, null, null, "拍摄文件超过 1GB，请换一段视频");
                 return;
             }
             notifyCaptureResult(kind, name, mimeFor(name), null);

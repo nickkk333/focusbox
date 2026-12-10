@@ -382,6 +382,114 @@ function openGallery(memo) {
   document.addEventListener('keydown', galleryKeyHandler);
 }
 
+function markdownToolbarHtml() {
+  const tools = [
+    ['bold', 'B', '粗体：**文字**', 'md-bold'],
+    ['italic', 'I', '斜体：*文字*', 'md-italic'],
+    ['heading', 'H', '标题：# 标题', ''],
+    ['list', '•', '列表：- 项目', ''],
+    ['task', '☑', '待办：- [ ] 事项', ''],
+    ['quote', '❝', '引用：> 文字', ''],
+    ['code', '</>', '代码：`code`', 'md-code'],
+    ['link', '链接', '链接：[文字](网址)', 'md-link'],
+  ];
+  return `
+    <div class="memo-md-toolbar" data-md-toolbar role="toolbar" aria-label="Markdown 快捷格式">
+      ${tools
+        .map(
+          ([key, label, title, className]) =>
+            `<button type="button" data-md="${key}" class="${className}" title="${title}" aria-label="${title}">${label}</button>`
+        )
+        .join('')}
+    </div>
+  `;
+}
+
+function notifyTextareaInput(textarea) {
+  textarea.focus();
+  textarea.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+function wrapTextareaSelection(textarea, before, after, placeholder) {
+  const start = textarea.selectionStart;
+  const end = textarea.selectionEnd;
+  const selected = textarea.value.slice(start, end);
+  const content = selected || placeholder;
+  textarea.setRangeText(before + content + after, start, end, 'end');
+  if (!selected) {
+    textarea.setSelectionRange(start + before.length, start + before.length + placeholder.length);
+  }
+  notifyTextareaInput(textarea);
+}
+
+function prefixTextareaLines(textarea, prefix) {
+  const start = textarea.selectionStart;
+  const end = textarea.selectionEnd;
+  const value = textarea.value;
+  const lineStart = value.lastIndexOf('\n', start - 1) + 1;
+  let lineEnd = end;
+  if (lineEnd === start) {
+    const nextBreak = value.indexOf('\n', start);
+    lineEnd = nextBreak === -1 ? value.length : nextBreak;
+  }
+  const lines = value.slice(lineStart, lineEnd).split('\n');
+  const filled = lines.filter((line) => line.trim());
+  const allPrefixed = filled.length > 0 && filled.every((line) => line.startsWith(prefix));
+  const updated = lines
+    .map((line) => (allPrefixed && line.startsWith(prefix) ? line.slice(prefix.length) : allPrefixed ? line : prefix + line))
+    .join('\n');
+  textarea.setRangeText(updated, lineStart, lineEnd, 'select');
+  notifyTextareaInput(textarea);
+}
+
+function applyMarkdown(textarea, action) {
+  if (!textarea) return;
+  switch (action) {
+    case 'bold':
+      wrapTextareaSelection(textarea, '**', '**', '粗体文字');
+      break;
+    case 'italic':
+      wrapTextareaSelection(textarea, '*', '*', '斜体文字');
+      break;
+    case 'heading':
+      prefixTextareaLines(textarea, '# ');
+      break;
+    case 'list':
+      prefixTextareaLines(textarea, '- ');
+      break;
+    case 'task':
+      prefixTextareaLines(textarea, '- [ ] ');
+      break;
+    case 'quote':
+      prefixTextareaLines(textarea, '> ');
+      break;
+    case 'code': {
+      const selected = textarea.value.slice(textarea.selectionStart, textarea.selectionEnd);
+      if (selected.includes('\n')) {
+        wrapTextareaSelection(textarea, '```\n', '\n```', '代码');
+      } else {
+        wrapTextareaSelection(textarea, '`', '`', 'code');
+      }
+      break;
+    }
+    case 'link':
+      wrapTextareaSelection(textarea, '[', '](https://)', '链接文字');
+      break;
+    default:
+      break;
+  }
+}
+
+function bindMarkdownToolbar(root) {
+  root.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-md]');
+    if (!button) return;
+    const scope = button.closest('.memo-composer, .form-stack');
+    const textarea = scope?.querySelector('textarea');
+    applyMarkdown(textarea, button.dataset.md);
+  });
+}
+
 function pendingMediaHtml(attachment) {
   const name = esc(attachment.name || (attachment.kind === 'video' ? '视频' : '图片'));
   const preview = !attachment.previewUrl
@@ -528,6 +636,7 @@ export async function render(container) {
         ? `<div id="memo-calendar"></div>`
         : `<section class="card memo-composer" id="memo-composer">
             <textarea class="textarea memo-input" id="memo-input" rows="4" maxlength="50000" placeholder="记录此刻的想法…&#10;可以添加图片或视频，支持 Markdown 与 #标签"></textarea>
+            ${markdownToolbarHtml()}
             <div class="memo-pending-media" id="memo-pending-media" hidden></div>
             <div class="memo-composer-foot">
               <div class="memo-hints">
@@ -619,6 +728,7 @@ export async function render(container) {
   if (memoInput) {
     memoInput.addEventListener('input', debounce(updateTagPreview, 100));
   }
+  bindMarkdownToolbar(container);
 
   let composerAttachments = [];
   let composerBusy = 0;
@@ -923,6 +1033,7 @@ export async function render(container) {
       body: `
         <form id="edit-memo-form" class="form-stack">
           <textarea class="textarea memo-input" name="content" rows="8" maxlength="50000" autofocus>${esc(memo.content)}</textarea>
+          ${markdownToolbarHtml()}
           <div class="memo-edit-media">
             <div class="memo-edit-media-head">
               <strong>图片 / 视频</strong>
@@ -955,6 +1066,7 @@ export async function render(container) {
         const videoInput = root.querySelector('#edit-video-input');
         const cameraImageInput = root.querySelector('#edit-camera-image');
         const cameraVideoInput = root.querySelector('#edit-camera-video');
+        bindMarkdownToolbar(root);
 
         let editBusy = 0;
 
