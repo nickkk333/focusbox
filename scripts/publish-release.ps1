@@ -1,6 +1,7 @@
-param(
+﻿param(
     [string]$Tag = "",
-    [string]$Notes = ""
+    [string]$Notes = "",
+    [string]$NotesFile = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -14,16 +15,17 @@ if ($manifestText -match 'android:versionName="([^"]+)"') { $Version = $Matches[
 else { throw "android:versionName not found in AndroidManifest.xml" }
 
 if ([string]::IsNullOrWhiteSpace($Tag)) { $Tag = "v$Version" }
-if ([string]::IsNullOrWhiteSpace($Notes)) {
-    $Notes = @"
-专注盒子 $Version
 
-- Android 系统通知：任务截止、每日打卡、每日汇总、随记与番茄结束提醒，关闭应用后也会按时弹出
-- 随记视频改为全屏浮层播放
-- 设置中可直接从 GitHub 检查、下载并覆盖安装新版本
-
-覆盖安装不会清除本机数据。
-"@
+# 优先使用单独的 UTF-8 说明文件，避免 Windows PowerShell 5.1 解析中文时的编码问题。
+if ([string]::IsNullOrWhiteSpace($NotesFile)) {
+    $candidate = Join-Path $ScriptDir "release-notes-$Tag.md"
+    if (Test-Path $candidate) { $NotesFile = $candidate }
+}
+if (-not [string]::IsNullOrWhiteSpace($NotesFile)) {
+    if (-not (Test-Path $NotesFile)) { throw "Notes file not found: $NotesFile" }
+    $NotesFile = (Resolve-Path $NotesFile).Path
+} elseif ([string]::IsNullOrWhiteSpace($Notes)) {
+    $Notes = "FocusBox $Version`n`n- Android system notifications for task, check-in, digest, memo and pomodoro reminders`n- Fullscreen memo video player`n- In-app update from GitHub Releases`n`nUpdating keeps local data."
 }
 
 $ApkPath = Join-Path $RepoDir "release\focusbox-android-$Version.apk"
@@ -38,8 +40,9 @@ if (-not $gh) { throw "GitHub CLI (gh) is required. Install it and run 'gh auth 
 Push-Location $RepoDir
 try {
     Write-Host "Publishing $Tag ..."
-    gh release view $Tag --json tagName 2>$null | Out-Null
-    if ($LASTEXITCODE -eq 0) {
+    $existingTags = @(gh release list --limit 100 --json tagName --jq '.[].tagName')
+    if ($LASTEXITCODE -ne 0) { throw "gh release list failed" }
+    if ($existingTags -contains $Tag) {
         Write-Host "Release $Tag exists, uploading assets with --clobber ..."
         gh release upload $Tag $ApkPath --clobber
         if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
@@ -47,11 +50,22 @@ try {
             gh release upload $Tag $ShaPath --clobber
             if ($LASTEXITCODE -ne 0) { throw "gh release upload (sha256) failed" }
         }
-        gh release edit $Tag --notes $Notes
+        if (-not [string]::IsNullOrWhiteSpace($NotesFile)) {
+            gh release edit $Tag --notes-file $NotesFile
+        } else {
+            gh release edit $Tag --notes $Notes
+        }
+        if ($LASTEXITCODE -ne 0) { throw "gh release edit failed" }
     } else {
         $assets = @($ApkPath)
         if (Test-Path $ShaPath) { $assets += $ShaPath }
-        gh release create $Tag @assets --title "专注盒子 $Version" --notes $Notes --target main
+        $createArgs = @($Tag) + $assets + @("--title", "专注盒子 $Version", "--target", "main")
+        if (-not [string]::IsNullOrWhiteSpace($NotesFile)) {
+            $createArgs += @("--notes-file", $NotesFile)
+        } else {
+            $createArgs += @("--notes", $Notes)
+        }
+        gh release create @createArgs
         if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
     }
     Write-Host "Done: https://github.com/nickkk333/focusbox/releases/tag/$Tag"
