@@ -178,7 +178,7 @@ export async function render(container) {
         </div>
         <form class="quick-add" id="today-quick-add">
           ${icon('plus', 17)}
-          <input class="input quick-add-input" name="title" placeholder="添加一件今天要做的事，按回车确认" autocomplete="off" maxlength="300" />
+          <input class="input quick-add-input" name="title" placeholder="添加今天要做的事" autocomplete="off" maxlength="300" />
           <button type="submit" class="btn btn-soft btn-sm">添加</button>
         </form>
         <div class="mini-task-list" id="today-task-list">

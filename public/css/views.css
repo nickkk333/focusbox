@@ -69,7 +69,7 @@
   align-items: center;
   gap: 6px;
   overflow: hidden;
-  font-size: 13.5px;
+  font-size: 16px;
   font-weight: 500;
   white-space: nowrap;
 }
@@ -91,7 +91,7 @@
   flex-wrap: wrap;
   gap: 8px;
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .mini-focus {
@@ -118,7 +118,7 @@
 
 .focus-now-head h3 {
   margin: 2px 0 0;
-  font-size: 15px;
+  font-size: 17px;
 }
 
 .status-dot {
@@ -126,7 +126,7 @@
   align-items: center;
   gap: 5px;
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: 13px;
   white-space: nowrap;
 }
 
@@ -156,7 +156,7 @@
   min-height: 18px;
   margin: 0 0 16px;
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: 14.5px;
 }
 
 .focus-now-actions {
@@ -202,7 +202,7 @@
   justify-content: space-between;
   gap: 8px;
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .recent-memo p {
@@ -210,7 +210,7 @@
   margin: 0;
   overflow: hidden;
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: 14.5px;
   line-height: 1.65;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 3;
@@ -262,7 +262,7 @@
   width: auto;
   min-width: 128px;
   padding: 8px 30px 8px 10px;
-  font-size: 12.5px;
+  font-size: 14.5px;
 }
 
 .task-list-card {
@@ -276,7 +276,7 @@
   padding: 12px 4px 8px;
   border-bottom: 1px solid var(--border);
   color: var(--text-tertiary);
-  font-size: 11.5px;
+  font-size: 13.5px;
 }
 
 .overdue-note {
@@ -327,7 +327,7 @@
 
 .task-title {
   overflow: hidden;
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 500;
   line-height: 1.45;
   text-overflow: ellipsis;
@@ -353,7 +353,7 @@
   border-radius: 5px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 10.5px;
+  font-size: 12.5px;
   font-weight: 600;
   line-height: 1.6;
   white-space: nowrap;
@@ -375,7 +375,7 @@
   flex-wrap: wrap;
   gap: 10px;
   color: var(--text-tertiary);
-  font-size: 11.5px;
+  font-size: 13.5px;
 }
 
 .task-row-actions {
@@ -427,7 +427,7 @@
   gap: 7px;
   padding: 6px 0;
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 15px;
 }
 
 .memo-composer {
@@ -443,7 +443,7 @@
   padding: 4px 0;
   border: none;
   background: transparent;
-  font-size: 13.5px;
+  font-size: 16px;
   box-shadow: none;
 }
 
@@ -470,14 +470,14 @@
   align-items: center;
   justify-content: center;
   flex: none;
-  min-width: 30px;
-  height: 28px;
+  min-width: 34px;
+  height: 36px;
   padding: 0 8px;
   border: 1px solid var(--border);
-  border-radius: 7px;
+  border-radius: 8px;
   background: var(--bg-soft);
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 15px;
   line-height: 1;
   cursor: pointer;
 }
@@ -498,7 +498,7 @@
 
 .memo-md-toolbar button.md-code {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
-  font-size: 10.5px;
+  font-size: 13.5px;
 }
 
 .memo-md-toolbar button.md-link {
@@ -535,7 +535,7 @@
   justify-content: space-between;
   margin: 0 4px 10px;
   color: var(--text-tertiary);
-  font-size: 11.5px;
+  font-size: 13.5px;
 }
 
 .memo-grid {
@@ -578,20 +578,25 @@
 .memo-card-head {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
+  row-gap: 6px;
   gap: 8px;
   margin-bottom: 10px;
 }
 
 .memo-time {
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .memo-card-tools {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 6px;
+  margin-left: auto;
 }
 
 .memo-actions {
@@ -613,14 +618,15 @@
 }
 
 .memo-actions .btn {
-  width: 28px;
-  height: 28px;
-  border-radius: 7px;
+  width: 34px;
+  height: 34px;
+  min-height: 0;
+  border-radius: 8px;
 }
 
 .memo-content {
   color: var(--text-secondary);
-  font-size: 13px;
+  font-size: 16px;
   line-height: 1.75;
   overflow-wrap: anywhere;
 }
@@ -643,16 +649,16 @@
 .memo-content h4 {
   margin: 14px 0 6px;
   color: var(--text);
-  font-size: 15px;
+  font-size: 17px;
   line-height: 1.4;
 }
 
 .memo-content h1 {
-  font-size: 17px;
+  font-size: 19px;
 }
 
 .memo-content h2 {
-  font-size: 16px;
+  font-size: 18px;
 }
 
 .memo-content ul,
@@ -734,7 +740,7 @@
   border: 1.5px solid var(--border-strong);
   border-radius: 4px;
   color: var(--green);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .md-task.done .md-task-box {
@@ -757,9 +763,10 @@
 }
 
 .memo-media-tools .btn {
-  padding: 4px 8px;
+  min-height: 38px;
+  padding: 6px 9px;
   color: var(--text-tertiary);
-  font-size: 11.5px;
+  font-size: 14px;
   white-space: nowrap;
 }
 
@@ -864,7 +871,7 @@
   gap: 6px;
   padding: 12px;
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: 13px;
   text-align: center;
   pointer-events: none;
 }
@@ -891,7 +898,7 @@
   border-radius: 5px;
   background: rgba(8, 10, 14, 0.72);
   color: #fff;
-  font-size: 10px;
+  font-size: 12px;
   line-height: 1.4;
   pointer-events: none;
 }
@@ -929,20 +936,20 @@
   padding: 4px 6px;
   overflow: hidden;
   color: var(--text-tertiary);
-  font-size: 10px;
+  font-size: 12px;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 
 .memo-pending-remove {
   position: absolute;
-  top: 4px;
-  right: 4px;
+  top: 5px;
+  right: 5px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 20px;
-  height: 20px;
+  width: 24px;
+  height: 24px;
   padding: 0;
   border: none;
   border-radius: 50%;
@@ -979,7 +986,7 @@
   width: 96px;
   height: 72px;
   color: var(--text-tertiary);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .memo-edit-media {
@@ -996,7 +1003,7 @@
   gap: 8px;
   margin-bottom: 8px;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .memo-edit-media .memo-pending-media .hint {
@@ -1094,8 +1101,8 @@ body.lightbox-open {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 40px;
-  height: 40px;
+  width: 44px;
+  height: 44px;
   border: 1px solid rgba(255, 255, 255, 0.24);
   border-radius: 50%;
   background: rgba(18, 22, 28, 0.6);
@@ -1142,14 +1149,14 @@ body.lightbox-open {
 }
 
 .memo-gallery-title strong {
-  font-size: 15px;
+  font-size: 17px;
   font-weight: 600;
 }
 
 .memo-gallery-title span {
   overflow: hidden;
   color: rgba(255, 255, 255, 0.55);
-  font-size: 11.5px;
+  font-size: 13.5px;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
@@ -1159,8 +1166,8 @@ body.lightbox-open {
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 36px;
-  height: 36px;
+  width: 42px;
+  height: 42px;
   padding: 0;
   border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 50%;
@@ -1243,7 +1250,7 @@ body.lightbox-open {
   justify-content: center;
   background: #151a21;
   color: rgba(255, 255, 255, 0.45);
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .memo-gallery-play {
@@ -1293,7 +1300,7 @@ body.memo-gallery-open {
   gap: 4px;
   margin-top: 8px;
   color: var(--text-tertiary);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .memo-archived-mark {
@@ -1301,7 +1308,7 @@ body.memo-gallery-open {
   align-items: center;
   gap: 3px;
   color: var(--text-tertiary);
-  font-size: 10px;
+  font-size: 12px;
   white-space: nowrap;
 }
 
@@ -1323,13 +1330,13 @@ body.memo-gallery-open {
 
 .memo-calendar-head h3 {
   margin: 0 0 4px;
-  font-size: 15px;
+  font-size: 17px;
 }
 
 .memo-calendar-head p {
   margin: 0;
   color: var(--text-tertiary);
-  font-size: 11.5px;
+  font-size: 13.5px;
 }
 
 .memo-calendar-nav {
@@ -1341,7 +1348,7 @@ body.memo-gallery-open {
 .memo-calendar-month {
   min-width: 92px;
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: 14.5px;
   font-weight: 600;
   text-align: center;
   white-space: nowrap;
@@ -1360,7 +1367,7 @@ body.memo-gallery-open {
 
 .memo-calendar-weekdays span {
   color: var(--text-tertiary);
-  font-size: 10px;
+  font-size: 12px;
   text-align: center;
 }
 
@@ -1376,7 +1383,7 @@ body.memo-gallery-open {
   border-radius: 8px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 14px;
   cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease;
 }
@@ -1415,15 +1422,15 @@ body.memo-gallery-open {
   position: absolute;
   top: 3px;
   right: 4px;
-  min-width: 12px;
-  height: 12px;
+  min-width: 14px;
+  height: 14px;
   padding: 0 3px;
-  border-radius: 6px;
+  border-radius: 7px;
   background: var(--accent);
   color: #fff;
-  font-size: 8.5px;
+  font-size: 11px;
   font-weight: 600;
-  line-height: 12px;
+  line-height: 14px;
   text-align: center;
 }
 
@@ -1437,7 +1444,7 @@ body.memo-gallery-open {
   padding-top: 10px;
   border-top: 1px dashed var(--border);
   color: var(--text-tertiary);
-  font-size: 11.5px;
+  font-size: 13.5px;
 }
 
 @media (max-width: 520px) {
@@ -1447,13 +1454,13 @@ body.memo-gallery-open {
 
   .memo-calendar-month {
     min-width: 72px;
-    font-size: 11px;
+    font-size: 14px;
   }
 
   .memo-cal-cell {
-    min-height: 28px;
-    border-radius: 6px;
-    font-size: 11px;
+    min-height: 38px;
+    border-radius: 8px;
+    font-size: 14px;
   }
 }
 
@@ -1478,13 +1485,13 @@ body.memo-gallery-open {
   align-items: center;
   gap: 7px;
   color: var(--text-tertiary);
-  font-size: 12px;
+  font-size: 14px;
   white-space: nowrap;
 }
 
 .chart-head-meta strong {
   color: var(--text);
-  font-size: 14px;
+  font-size: 16px;
 }
 
 .bar-chart {
@@ -1545,7 +1552,7 @@ body.memo-gallery-open {
   border-radius: 5px;
   background: var(--text);
   color: var(--bg-elevated);
-  font-size: 10px;
+  font-size: 12px;
   white-space: nowrap;
   opacity: 0;
   pointer-events: none;
@@ -1560,7 +1567,7 @@ body.memo-gallery-open {
 .bar-label {
   height: 14px;
   color: var(--text-tertiary);
-  font-size: 10px;
+  font-size: 12px;
   white-space: nowrap;
 }
 
@@ -1585,7 +1592,7 @@ body.memo-gallery-open {
   align-items: center;
   gap: 3px;
   color: var(--text-tertiary);
-  font-size: 10px;
+  font-size: 12px;
 }
 
 .heat-cell {
@@ -1626,7 +1633,7 @@ body.memo-gallery-open {
   gap: 3px;
   margin-bottom: 5px;
   color: var(--text-tertiary);
-  font-size: 9px;
+  font-size: 12px;
 }
 
 .heatmap-months span {
@@ -1650,7 +1657,7 @@ body.memo-gallery-open {
 .heatmap-foot {
   margin: 12px 0 0;
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .overview-ring-row {
@@ -1662,7 +1669,7 @@ body.memo-gallery-open {
 
 .overview-percent {
   color: var(--accent);
-  font-size: 36px;
+  font-size: 38px;
   font-weight: 650;
   letter-spacing: -0.03em;
   line-height: 1;
@@ -1670,7 +1677,7 @@ body.memo-gallery-open {
 
 .overview-percent small {
   margin-left: 1px;
-  font-size: 16px;
+  font-size: 18px;
 }
 
 .overview-copy {
@@ -1684,7 +1691,7 @@ body.memo-gallery-open {
 .overview-copy p {
   margin: 0;
   color: var(--text-tertiary);
-  font-size: 11.5px;
+  font-size: 13.5px;
 }
 
 .overview-grid {
@@ -1702,12 +1709,12 @@ body.memo-gallery-open {
 }
 
 .overview-grid strong {
-  font-size: 20px;
+  font-size: 22px;
 }
 
 .overview-grid span {
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .project-bars {
@@ -1722,7 +1729,7 @@ body.memo-gallery-open {
   justify-content: space-between;
   margin-bottom: 6px;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .project-bar {
@@ -1780,11 +1787,11 @@ body.memo-gallery-open {
 
 .insight-row div span {
   color: var(--text-tertiary);
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .insight-row div strong {
-  font-size: 12.5px;
+  font-size: 14.5px;
   font-weight: 600;
   text-align: right;
 }
@@ -1855,14 +1862,14 @@ body.memo-gallery-open {
 .theme-option strong {
   display: block;
   margin-top: 7px;
-  font-size: 12.5px;
+  font-size: 14.5px;
 }
 
 .theme-option small {
   display: block;
   margin-top: 1px;
   color: var(--text-tertiary);
-  font-size: 10.5px;
+  font-size: 12.5px;
 }
 
 .theme-preview {
@@ -1940,7 +1947,7 @@ body.memo-gallery-open {
   align-items: flex-start;
   gap: 8px;
   color: var(--text-tertiary);
-  font-size: 11.5px;
+  font-size: 13.5px;
   line-height: 1.65;
 }
 
@@ -1979,13 +1986,13 @@ body.memo-gallery-open {
 
 .data-action-row strong {
   display: block;
-  font-size: 13px;
+  font-size: 15px;
 }
 
 .data-action-row p {
   margin: 3px 0 0;
   color: var(--text-tertiary);
-  font-size: 11.5px;
+  font-size: 13.5px;
   line-height: 1.6;
 }
 
@@ -2023,11 +2030,11 @@ body.memo-gallery-open {
 }
 
 .backup-month-row strong {
-  font-size: 13px;
+  font-size: 15px;
 }
 
 .backup-month-row .hint {
-  font-size: 11.5px;
+  font-size: 13.5px;
 }
 
 .backup-month-row .btn {
@@ -2040,7 +2047,7 @@ body.memo-gallery-open {
   border: 1px dashed var(--border);
   border-radius: 10px;
   color: var(--text-tertiary);
-  font-size: 12px;
+  font-size: 14px;
   text-align: center;
 }
 
@@ -2048,7 +2055,7 @@ body.memo-gallery-open {
   margin: 12px 0 0;
   min-height: 18px;
   color: var(--text-secondary);
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.6;
   word-break: break-all;
 }
@@ -2095,19 +2102,19 @@ body.memo-gallery-open {
 
 .about-head h3 {
   margin: 0;
-  font-size: 17px;
+  font-size: 19px;
 }
 
 .about-head p {
   margin: 2px 0 0;
   color: var(--text-tertiary);
-  font-size: 11.5px;
+  font-size: 13.5px;
 }
 
 .about-desc {
   margin: 0 0 14px;
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: 14.5px;
   line-height: 1.75;
 }
 
@@ -2121,11 +2128,11 @@ body.memo-gallery-open {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .about-links strong {
-  font-size: 12.5px;
+  font-size: 14.5px;
 }
 
 .about-links p {
@@ -2146,7 +2153,7 @@ body.memo-gallery-open {
 .about-foot {
   margin: 16px 0 0;
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.65;
 }
 
@@ -2158,7 +2165,7 @@ body.memo-gallery-open {
   gap: 8px;
   margin-bottom: 10px;
   color: var(--text-tertiary);
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .detail-status .check:disabled {
@@ -2172,7 +2179,7 @@ body.memo-gallery-open {
 
 .detail-meta {
   margin-left: auto;
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .detail-title {
@@ -2183,7 +2190,7 @@ body.memo-gallery-open {
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 600;
   letter-spacing: -0.01em;
   outline: none;
@@ -2220,13 +2227,13 @@ body.memo-gallery-open {
 
 .detail-section-head h4 {
   margin: 0;
-  font-size: 13px;
+  font-size: 15px;
   font-weight: 600;
 }
 
 .detail-section-head span {
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .priority-segmented {
@@ -2246,7 +2253,7 @@ body.memo-gallery-open {
   background: transparent;
   color: var(--text-tertiary);
   font: inherit;
-  font-size: 11.5px;
+  font-size: 13.5px;
   cursor: pointer;
 }
 
@@ -2293,7 +2300,7 @@ body.memo-gallery-open {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 12.5px;
+  font-size: 14.5px;
   font-weight: 600;
 }
 
@@ -2303,14 +2310,14 @@ body.memo-gallery-open {
 
 .task-type-option small {
   color: var(--text-tertiary);
-  font-size: 10.5px;
+  font-size: 12.5px;
   line-height: 1.4;
 }
 
 .field-hint {
   margin: 6px 0 0;
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.5;
 }
 
@@ -2323,7 +2330,7 @@ body.memo-gallery-open {
 .checkin-month-title {
   margin-bottom: 6px;
   color: var(--text-secondary);
-  font-size: 11.5px;
+  font-size: 13.5px;
   font-weight: 600;
 }
 
@@ -2336,7 +2343,7 @@ body.memo-gallery-open {
 
 .checkin-weekdays span {
   color: var(--text-tertiary);
-  font-size: 10px;
+  font-size: 12px;
   text-align: center;
 }
 
@@ -2347,7 +2354,7 @@ body.memo-gallery-open {
   justify-content: center;
   aspect-ratio: 1;
   border-radius: 7px;
-  font-size: 11.5px;
+  font-size: 13.5px;
 }
 
 .checkin-cell.empty {
@@ -2459,7 +2466,7 @@ body.memo-gallery-open {
   background: transparent;
   color: var(--text);
   font: inherit;
-  font-size: 12.5px;
+  font-size: 14.5px;
   line-height: 1.5;
   outline: none;
 }
@@ -2494,7 +2501,7 @@ body.memo-gallery-open {
   gap: 16px;
   margin-bottom: 10px;
   color: var(--text-tertiary);
-  font-size: 11.5px;
+  font-size: 13.5px;
 }
 
 .time-summary span {
@@ -2525,7 +2532,7 @@ body.memo-gallery-open {
   gap: 9px;
   padding: 7px 4px;
   border-bottom: 1px solid var(--border);
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .time-row:last-child {
@@ -2559,12 +2566,12 @@ body.memo-gallery-open {
 
 .time-main small {
   color: var(--text-tertiary);
-  font-size: 10.5px;
+  font-size: 12.5px;
 }
 
 .time-date {
   color: var(--text-tertiary);
-  font-size: 10.5px;
+  font-size: 12.5px;
 }
 
 .time-row .btn {
@@ -2584,7 +2591,7 @@ body.memo-gallery-open {
 
 .save-hint {
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: 13px;
 }
 
 .save-hint.error {
@@ -2752,7 +2759,7 @@ body.memo-gallery-open {
   }
 
   .topbar-heading h1 {
-    font-size: 19px;
+    font-size: 21px;
   }
 
   .topbar-heading p {
@@ -2776,7 +2783,7 @@ body.memo-gallery-open {
   }
 
   .today-hero h2 {
-    font-size: 25px;
+    font-size: 27px;
   }
 
   .hero-actions {
@@ -2900,7 +2907,7 @@ body.memo-gallery-open {
   }
 
   .stat-copy strong {
-    font-size: 20px;
+    font-size: 22px;
   }
 
   .theme-options {
@@ -3033,12 +3040,20 @@ body.memo-gallery-open {
     padding: 12px 16px 10px;
   }
 
+  .field-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .memo-actions {
+    gap: 2px;
+  }
+
   .view {
     padding: 10px 16px 56px;
   }
 
   .topbar-heading h1 {
-    font-size: 18px;
+    font-size: 20px;
   }
 
   .stat-grid {
@@ -3062,11 +3077,11 @@ body.memo-gallery-open {
   }
 
   .stat-copy strong {
-    font-size: 18px;
+    font-size: 20px;
   }
 
   .stat-copy > span {
-    font-size: 11.5px;
+    font-size: 13.5px;
   }
 
   .stat-copy small {
@@ -3074,7 +3089,7 @@ body.memo-gallery-open {
   }
 
   .focus-now-time {
-    font-size: 38px;
+    font-size: 40px;
   }
 
   .segmented {
@@ -3092,8 +3107,8 @@ body.memo-gallery-open {
   }
 
   .chip {
-    padding: 5px 9px;
-    font-size: 11.5px;
+    padding: 7px 10px;
+    font-size: 14px;
   }
 
   .task-list-card {
@@ -3106,7 +3121,7 @@ body.memo-gallery-open {
   }
 
   .task-title {
-    font-size: 13.5px;
+    font-size: 15.5px;
   }
 
   .task-meta {
@@ -3137,7 +3152,7 @@ body.memo-gallery-open {
 
   .mode-tab {
     padding: 6px 9px;
-    font-size: 11px;
+    font-size: 13.5px;
   }
 
   .session-list {
@@ -3145,7 +3160,7 @@ body.memo-gallery-open {
   }
 
   .overview-percent {
-    font-size: 30px;
+    font-size: 32px;
   }
 
   .toast-root {

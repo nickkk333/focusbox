@@ -92,7 +92,9 @@ const ICONS = {
 
 export function icon(name, size = 20, className = '') {
   const path = ICONS[name] || ICONS.info;
-  return `<svg class="icon ${className}" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
+  // 手机端图标略放大，保证在 16px 正文旁仍然清晰可辨。
+  const px = Math.max(12, Math.round(size * 1.12));
+  return `<svg class="icon ${className}" width="${px}" height="${px}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${path}</svg>`;
 }
 
 export const LOGO_SVG = `<svg viewBox="0 0 48 48" aria-hidden="true">

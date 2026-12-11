@@ -618,7 +618,7 @@ export async function render(container) {
       <div class="memo-toolbar-right">
         <label class="search-box">
           ${icon('search', 16)}
-          <input class="input" type="search" id="memo-search" placeholder="搜索随记或标签" value="${esc(memoFilters.search)}" />
+          <input class="input" type="search" id="memo-search" placeholder="搜索随记" value="${esc(memoFilters.search)}" />
         </label>
         <button type="button" class="btn btn-ghost" data-action="toggle-archive">
           ${icon('archive', 16)}${memoFilters.archived ? '返回随记' : '归档'}

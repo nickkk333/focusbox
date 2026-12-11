@@ -89,8 +89,8 @@ body {
   min-height: 100vh;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB",
     "Microsoft YaHei", "Noto Sans SC", sans-serif;
-  font-size: 14px;
-  line-height: 1.55;
+  font-size: 16px;
+  line-height: 1.6;
   color: var(--text);
   background-color: var(--bg);
   background-image: radial-gradient(1100px 520px at 88% -12%, rgba(232, 85, 63, 0.07), transparent 60%),
@@ -159,7 +159,7 @@ button {
 }
 
 .small {
-  font-size: 11.5px;
+  font-size: 13.5px;
 }
 
 .center {
@@ -176,7 +176,7 @@ button {
 }
 
 .hint {
-  font-size: 11.5px;
+  font-size: 13.5px;
   color: var(--text-tertiary);
 }
 
@@ -223,14 +223,14 @@ code {
 
 .boot-title {
   margin: 8px 0 0;
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 650;
   letter-spacing: 0.02em;
 }
 
 .boot-text {
   margin: 0 0 10px;
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--text-tertiary);
 }
 
@@ -247,7 +247,7 @@ code {
 
 .boot-error h1 {
   margin: 0;
-  font-size: 22px;
+  font-size: 24px;
 }
 
 .boot-error p {
@@ -296,13 +296,13 @@ code {
 
 .auth-brand h1 {
   margin: 12px 0 4px;
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 650;
 }
 
 .auth-brand p {
   margin: 0;
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--text-secondary);
 }
 
@@ -312,13 +312,13 @@ code {
   border-radius: 9px;
   background: var(--danger-soft);
   color: var(--danger);
-  font-size: 12.5px;
+  font-size: 14.5px;
 }
 
 .auth-foot {
   margin: 18px 0 0;
   text-align: center;
-  font-size: 11.5px;
+  font-size: 13.5px;
   color: var(--text-tertiary);
 }
 
@@ -326,7 +326,7 @@ code {
   justify-content: center;
   gap: 8px;
   margin-bottom: 10px;
-  font-size: 12.5px;
+  font-size: 14.5px;
 }
 
 .spinner {
@@ -346,7 +346,7 @@ code {
   gap: 10px;
   min-height: 320px;
   color: var(--text-tertiary);
-  font-size: 13px;
+  font-size: 15px;
 }
 
 @keyframes spin {
@@ -383,12 +383,13 @@ code {
   align-items: center;
   justify-content: center;
   gap: 7px;
-  padding: 9px 14px;
+  min-height: 42px;
+  padding: 10px 15px;
   border: 1px solid transparent;
   border-radius: 10px;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 13.5px;
+  font-size: 15.5px;
   font-weight: 500;
   line-height: 1.3;
   text-decoration: none;
@@ -471,22 +472,24 @@ code {
 }
 
 .btn-icon {
-  width: 36px;
-  height: 36px;
+  width: 42px;
+  height: 42px;
+  min-height: 0;
   padding: 0;
   border-radius: 10px;
 }
 
 .btn-sm {
-  padding: 7px 11px;
+  min-height: 36px;
+  padding: 8px 12px;
   border-radius: 9px;
-  font-size: 12.5px;
+  font-size: 14.5px;
 }
 
 .btn-lg {
   padding: 12px 20px;
   border-radius: 12px;
-  font-size: 14.5px;
+  font-size: 16.5px;
 }
 
 .btn-block {
@@ -504,12 +507,13 @@ code {
 .select,
 .textarea {
   width: 100%;
-  padding: 9px 12px;
+  min-height: 44px;
+  padding: 10px 12px;
   border: 1px solid var(--border);
   border-radius: 10px;
   background: var(--bg-elevated);
   color: var(--text);
-  font-size: 13.5px;
+  font-size: 16px;
   line-height: 1.5;
   outline: none;
   transition: border-color 0.16s ease, box-shadow 0.16s ease, background 0.16s ease;
@@ -549,8 +553,9 @@ code {
 }
 
 .input-sm {
-  padding: 7px 10px;
-  font-size: 12.5px;
+  min-height: 38px;
+  padding: 8px 10px;
+  font-size: 15px;
 }
 
 .field {
@@ -558,7 +563,7 @@ code {
   flex-direction: column;
   gap: 6px;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: 14.5px;
   color: var(--text-secondary);
 }
 
@@ -609,7 +614,7 @@ code {
 
 .switch-label {
   flex: 1;
-  font-size: 13px;
+  font-size: 15px;
   color: var(--text-secondary);
 }
 
@@ -622,8 +627,8 @@ code {
 .switch {
   position: relative;
   flex: none;
-  width: 40px;
-  height: 22px;
+  width: 44px;
+  height: 26px;
   border-radius: 999px;
   background: var(--border-strong);
   transition: background 0.18s ease;
@@ -634,8 +639,8 @@ code {
   position: absolute;
   top: 3px;
   left: 3px;
-  width: 16px;
-  height: 16px;
+  width: 20px;
+  height: 20px;
   border-radius: 50%;
   background: #fff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
@@ -690,12 +695,13 @@ code {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 11px;
+  min-height: 36px;
+  padding: 8px 12px;
   border: 1px solid var(--border);
   border-radius: 999px;
   background: var(--bg-elevated);
   color: var(--text-secondary);
-  font-size: 12.5px;
+  font-size: 14.5px;
   white-space: nowrap;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
@@ -714,7 +720,7 @@ code {
 }
 
 .chip-count {
-  font-size: 10.5px;
+  font-size: 12.5px;
   opacity: 0.75;
 }
 
@@ -745,12 +751,13 @@ code {
 }
 
 .segment {
-  padding: 6px 12px;
+  min-height: 38px;
+  padding: 9px 12px;
   border: none;
   border-radius: 8px;
   background: transparent;
   color: var(--text-tertiary);
-  font-size: 12.5px;
+  font-size: 14.5px;
   white-space: nowrap;
   cursor: pointer;
   transition: background 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
@@ -783,7 +790,7 @@ code {
   background: var(--bg-soft);
   color: var(--text-secondary);
   font-family: inherit;
-  font-size: 11.5px;
+  font-size: 13.5px;
   text-decoration: none;
   cursor: default;
 }
@@ -826,7 +833,7 @@ a.tag {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: 13.5px;
   color: var(--text-tertiary);
 }
 
@@ -834,7 +841,7 @@ a.tag {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11.5px;
+  font-size: 13.5px;
   color: var(--text-tertiary);
 }
 
@@ -846,7 +853,7 @@ a.tag {
   border-radius: 6px;
   background: var(--bg-soft);
   color: var(--text-tertiary);
-  font-size: 11px;
+  font-size: 13px;
   line-height: 1.5;
 }
 
@@ -869,7 +876,7 @@ a.tag {
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  font-size: 10.5px;
+  font-size: 12.5px;
 }
 
 .priority-flag {
@@ -882,7 +889,7 @@ a.tag {
   align-items: center;
   gap: 3px;
   color: var(--accent);
-  font-size: 10.5px;
+  font-size: 12.5px;
   white-space: nowrap;
 }
 
@@ -907,7 +914,7 @@ a.tag {
   gap: 10px;
   margin-bottom: 6px;
   color: var(--text-tertiary);
-  font-size: 11.5px;
+  font-size: 13.5px;
 }
 
 .card {
@@ -928,7 +935,7 @@ a.tag {
 
 .card-head h3 {
   margin: 0;
-  font-size: 15.5px;
+  font-size: 17.5px;
   font-weight: 600;
   letter-spacing: -0.01em;
 }
@@ -936,7 +943,7 @@ a.tag {
 .card-head p {
   margin: 3px 0 0;
   color: var(--text-tertiary);
-  font-size: 12.5px;
+  font-size: 14.5px;
 }
 
 .card-link {
@@ -944,7 +951,7 @@ a.tag {
   align-items: center;
   gap: 4px;
   color: var(--text-tertiary);
-  font-size: 12.5px;
+  font-size: 14.5px;
   text-decoration: none;
   white-space: nowrap;
 }
@@ -960,12 +967,13 @@ a.tag {
 }
 
 .check {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
   flex: none;
-  width: 21px;
-  height: 21px;
+  width: 23px;
+  height: 23px;
   padding: 0;
   border: 1.8px solid var(--border-strong);
   border-radius: 50%;
@@ -973,6 +981,13 @@ a.tag {
   color: transparent;
   cursor: pointer;
   transition: background 0.18s ease, border-color 0.18s ease, color 0.18s ease;
+}
+
+.check::before {
+  content: "";
+  position: absolute;
+  inset: -10px;
+  border-radius: 50%;
 }
 
 .check:hover {
@@ -1013,13 +1028,13 @@ a.tag {
 .empty-state h4 {
   margin: 0 0 6px;
   color: var(--text);
-  font-size: 14px;
+  font-size: 16px;
 }
 
 .empty-state p {
   max-width: 320px;
   margin: 0;
-  font-size: 12px;
+  font-size: 14px;
   line-height: 1.7;
 }
 
@@ -1034,7 +1049,7 @@ a.tag {
   gap: 10px;
   padding: 24px 8px;
   color: var(--text-tertiary);
-  font-size: 12.5px;
+  font-size: 14.5px;
   text-align: center;
 }
 
@@ -1063,7 +1078,7 @@ a.tag {
   background: var(--text);
   color: var(--bg-elevated);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.2);
-  font-size: 12.5px;
+  font-size: 14.5px;
   opacity: 0;
   pointer-events: auto;
   cursor: pointer;
@@ -1156,14 +1171,14 @@ a.tag {
 
 .modal-titles h3 {
   margin: 0;
-  font-size: 17px;
+  font-size: 19px;
   letter-spacing: -0.01em;
 }
 
 .modal-titles p {
   margin: 4px 0 0;
   color: var(--text-tertiary);
-  font-size: 12px;
+  font-size: 14px;
 }
 
 .modal-body {
@@ -1181,7 +1196,7 @@ a.tag {
 .confirm-message {
   margin: 0;
   color: var(--text-secondary);
-  font-size: 13.5px;
+  font-size: 15.5px;
   line-height: 1.7;
 }
 
@@ -1233,13 +1248,13 @@ a.tag {
 
 .drawer-head h3 {
   margin: 0;
-  font-size: 17px;
+  font-size: 19px;
 }
 
 .drawer-head p {
   margin: 3px 0 0;
   color: var(--text-tertiary);
-  font-size: 11.5px;
+  font-size: 13.5px;
 }
 
 .drawer-body {

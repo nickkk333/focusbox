@@ -310,7 +310,7 @@ export async function render(container) {
           <span class="about-logo">${LOGO_SVG}</span>
           <div>
             <h3>专注盒子</h3>
-            <p>版本 v1.5.3 · 简体中文</p>
+            <p>版本 v1.6.0 · 简体中文</p>
           </div>
         </div>
         <p class="about-desc">
@@ -543,7 +543,7 @@ export async function render(container) {
 
   if (!updaterAvailable()) {
     if (checkUpdateButton) checkUpdateButton.hidden = true;
-    setUpdateStatus('应用内更新仅在 Android 安装包中可用，当前版本为 v1.5.3。');
+    setUpdateStatus('应用内更新仅在 Android 安装包中可用，当前版本为 v1.6.0。');
   } else {
     checkUpdateButton.addEventListener('click', async () => {
       if (pendingUpdate) {
@@ -585,7 +585,7 @@ export async function render(container) {
         return;
       }
       if (!result.available) {
-        setUpdateStatus(`已是最新版本 v${result.currentVersion || '1.5.3'}。`);
+        setUpdateStatus(`已是最新版本 v${result.currentVersion || '1.6.0'}。`);
         return;
       }
       pendingUpdate = result;
