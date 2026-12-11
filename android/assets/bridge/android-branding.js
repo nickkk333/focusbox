@@ -7,7 +7,7 @@
 (function () {
   'use strict';
 
-  var VERSION = '1.6.0';
+  var VERSION = '1.6.1';
 
   function patchSidebar() {
     var meta = document.querySelector('.sidebar-meta');

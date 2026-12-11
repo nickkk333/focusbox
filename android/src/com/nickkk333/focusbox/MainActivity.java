@@ -97,7 +97,7 @@ public class MainActivity extends Activity {
     private static final int WEBDAV_DEFAULT_READ_TIMEOUT = 180000;
     private static final int WEBDAV_TEXT_LIMIT = 4 * 1024 * 1024;
     private static final int MAX_REDIRECTS = 5;
-    private static final String USER_AGENT = "FocusBoxAndroid/1.6.0";
+    private static final String USER_AGENT = "FocusBoxAndroid/1.6.1";
 
     // 仅本地调试时改为 true，正式 APK 保持 false。
     private static final boolean WEBVIEW_DEBUG = false;
@@ -183,7 +183,7 @@ public class MainActivity extends Activity {
         // 首页由 assets 动态生成，配置变更后必须拿到新版本
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setMediaPlaybackRequiresUserGesture(true);
-        settings.setUserAgentString(settings.getUserAgentString() + " FocusBoxAndroid/1.6.0");
+        settings.setUserAgentString(settings.getUserAgentString() + " FocusBoxAndroid/1.6.1");
 
         webView.setBackgroundColor(Color.WHITE);
         webView.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);

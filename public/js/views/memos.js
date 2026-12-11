@@ -382,6 +382,29 @@ function openGallery(memo) {
   document.addEventListener('keydown', galleryKeyHandler);
 }
 
+const EMOJI_GROUPS = [
+  {
+    label: '表情',
+    items: [
+      '😀', '😄', '😁', '😂', '🤣', '😊', '😍', '🥰',
+      '😘', '😎', '🤔', '😅', '😭', '😡', '😴', '🤯',
+      '🥳', '😇', '🙃', '😉', '😌', '😳', '🤗', '😢',
+      '😤', '👍', '👏', '🙏', '👌', '✌️', '🤝', '💪',
+    ],
+  },
+  {
+    label: '常用',
+    items: [
+      '✅', '❌', '⚠️', '❗', '❓', '💡', '🔥', '⭐',
+      '🌟', '🎯', '📌', '📎', '📝', '📅', '⏰', '⏳',
+      '🎉', '🎁', '❤️', '💔', '☕', '🍵', '🍜', '🍎',
+      '🌙', '☀️', '🌈', '☁️', '🌧️', '🚀', '✈️', '🏠',
+      '💻', '📱', '🎵', '📷', '🔒', '🔑', '💰', '📈',
+      '📉', '🧠', '🌱', '🍀', '🐱', '🐶', '🎮', '🏃',
+    ],
+  },
+];
+
 function markdownToolbarHtml() {
   const tools = [
     ['bold', 'B', '粗体：**文字**', 'md-bold'],
@@ -395,12 +418,30 @@ function markdownToolbarHtml() {
   ];
   return `
     <div class="memo-md-toolbar" data-md-toolbar role="toolbar" aria-label="Markdown 快捷格式">
+      <button type="button" data-md="emoji" class="md-emoji" title="插入表情" aria-label="插入表情">😊</button>
       ${tools
         .map(
           ([key, label, title, className]) =>
             `<button type="button" data-md="${key}" class="${className}" title="${esc(title)}" aria-label="${esc(title)}">${esc(label)}</button>`
         )
         .join('')}
+    </div>
+    <div class="memo-emoji-panel" data-emoji-panel hidden>
+      ${EMOJI_GROUPS.map(
+        (group) => `
+          <div class="memo-emoji-group">
+            <span class="memo-emoji-label">${group.label}</span>
+            <div class="memo-emoji-grid">
+              ${group.items
+                .map(
+                  (item) =>
+                    `<button type="button" data-emoji="${esc(item)}" aria-label="${esc(item)}">${esc(item)}</button>`
+                )
+                .join('')}
+            </div>
+          </div>
+        `
+      ).join('')}
     </div>
   `;
 }
@@ -480,12 +521,60 @@ function applyMarkdown(textarea, action) {
   }
 }
 
+function insertEmoji(textarea, emoji) {
+  if (!textarea || !emoji) return;
+  const start = textarea.selectionStart ?? textarea.value.length;
+  const end = textarea.selectionEnd ?? start;
+  textarea.setRangeText(emoji, start, end, 'end');
+  notifyTextareaInput(textarea);
+}
+
+function autoGrowTextarea(textarea) {
+  if (!textarea) return;
+  const viewport = window.visualViewport?.height || window.innerHeight;
+  const maxHeight = Math.min(160, Math.max(96, Math.round(viewport * 0.2)));
+  textarea.style.height = 'auto';
+  const nextHeight = Math.min(Math.max(textarea.scrollHeight, 76), maxHeight);
+  textarea.style.height = `${nextHeight}px`;
+  textarea.style.overflowY = textarea.scrollHeight > maxHeight ? 'auto' : 'hidden';
+}
+
+function closeEmojiPanels(scope) {
+  scope?.querySelectorAll('[data-emoji-panel]').forEach((panel) => {
+    panel.hidden = true;
+  });
+}
+
 function bindMarkdownToolbar(root) {
   root.addEventListener('click', (event) => {
+    const emojiButton = event.target.closest('[data-emoji]');
+    if (emojiButton) {
+      const scope = emojiButton.closest('.memo-composer, .form-stack');
+      const textarea = scope?.querySelector('textarea');
+      insertEmoji(textarea, emojiButton.dataset.emoji);
+      closeEmojiPanels(scope);
+      return;
+    }
+
     const button = event.target.closest('[data-md]');
-    if (!button) return;
+    if (!button) {
+      const insidePanel = event.target.closest('[data-emoji-panel]');
+      if (!insidePanel) closeEmojiPanels(root);
+      return;
+    }
     const scope = button.closest('.memo-composer, .form-stack');
-    const textarea = scope?.querySelector('textarea');
+    if (!scope) return;
+    if (button.dataset.md === 'emoji') {
+      const panel = scope.querySelector('[data-emoji-panel]');
+      if (!panel) return;
+      const willOpen = panel.hidden;
+      closeEmojiPanels(root);
+      panel.hidden = !willOpen;
+      if (willOpen) panel.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      return;
+    }
+    const textarea = scope.querySelector('textarea');
+    closeEmojiPanels(scope);
     applyMarkdown(textarea, button.dataset.md);
   });
 }
@@ -1025,14 +1114,17 @@ export async function render(container) {
     const removedIds = [];
     const addedIds = [];
     let saved = false;
+    let closed = false;
+    let autoSaveTimer = null;
+    let flushOnClose = null;
 
     const modal = openModal({
       title: '编辑随记',
-      subtitle: '支持 Markdown、#标签与图片视频',
+      subtitle: '支持 Markdown、#标签与图片视频，修改会自动保存',
       size: 'modal-md',
       body: `
         <form id="edit-memo-form" class="form-stack">
-          <textarea class="textarea memo-input" name="content" rows="8" maxlength="50000" autofocus>${esc(memo.content)}</textarea>
+          <textarea class="textarea memo-input memo-edit-input" name="content" rows="2" maxlength="50000" autofocus>${esc(memo.content)}</textarea>
           ${markdownToolbarHtml()}
           <div class="memo-edit-media">
             <div class="memo-edit-media-head">
@@ -1050,10 +1142,11 @@ export async function render(container) {
             <input type="file" id="edit-camera-image" accept="image/*" capture="environment" hidden />
             <input type="file" id="edit-camera-video" accept="video/*" capture="environment" hidden />
           </div>
-          <div class="form-foot">
+          <div class="form-foot memo-edit-foot">
             <span class="hint">标签会自动从 #标签 中提取，媒体只保存在本机</span>
             <div class="modal-actions">
-              <button type="button" class="btn btn-ghost" data-cancel>取消</button>
+              <span class="save-hint memo-edit-save" data-save-hint>所有修改已保存</span>
+              <button type="button" class="btn btn-ghost" data-cancel>关闭</button>
               <button type="submit" class="btn btn-primary">保存修改</button>
             </div>
           </div>
@@ -1061,7 +1154,10 @@ export async function render(container) {
       `,
       onMount(root, close) {
         const form = root.querySelector('#edit-memo-form');
+        const contentEl = form.elements.content;
         const editBox = root.querySelector('#edit-pending-media');
+        const saveHint = root.querySelector('[data-save-hint]');
+        const saveButton = form.querySelector('button[type="submit"]');
         const imageInput = root.querySelector('#edit-image-input');
         const videoInput = root.querySelector('#edit-video-input');
         const cameraImageInput = root.querySelector('#edit-camera-image');
@@ -1069,6 +1165,123 @@ export async function render(container) {
         bindMarkdownToolbar(root);
 
         let editBusy = 0;
+        let saveChain = Promise.resolve();
+        let saving = false;
+        let hasSaved = false;
+        let lastSavedAt = '';
+        let saveError = '';
+
+        const currentSignature = () =>
+          JSON.stringify({
+            content: contentEl.value.trim(),
+            attachments: editAttachments.map(attachmentMeta),
+          });
+        let savedSignature = currentSignature();
+
+        function setSaveHint(text, state = '') {
+          if (!saveHint) return;
+          saveHint.classList.toggle('error', state === 'error');
+          saveHint.classList.toggle('unsaved', state === 'unsaved');
+          saveHint.textContent = text;
+        }
+
+        function updateSaveState() {
+          if (saveError) {
+            setSaveHint(`保存失败：${saveError}`, 'error');
+            return;
+          }
+          if (saving) {
+            setSaveHint('正在保存…');
+            return;
+          }
+          if (currentSignature() !== savedSignature) {
+            setSaveHint('修改将自动保存…', 'unsaved');
+            return;
+          }
+          if (hasSaved) {
+            setSaveHint(`已自动保存 ${lastSavedAt}`);
+            return;
+          }
+          setSaveHint('所有修改已保存');
+        }
+
+        function scheduleAutoSave(delay = 700) {
+          clearTimeout(autoSaveTimer);
+          if (saveError) saveError = '';
+          if (currentSignature() === savedSignature) {
+            updateSaveState();
+            return;
+          }
+          updateSaveState();
+          autoSaveTimer = setTimeout(() => {
+            autoSaveTimer = null;
+            persist();
+          }, delay);
+        }
+
+        async function doPersist({ final = false } = {}) {
+          if (editBusy && final) {
+            toast('图片 / 视频正在处理，请稍候', 'error', 2200);
+            return false;
+          }
+          const content = contentEl.value.trim();
+          const attachments = editAttachments.map(attachmentMeta);
+          if (!content && !attachments.length) {
+            if (final) {
+              contentEl.focus();
+              toast('写点什么，或添加图片 / 视频', 'error', 2200);
+            }
+            setSaveHint('写点什么，或添加图片 / 视频', 'error');
+            return false;
+          }
+          const signature = JSON.stringify({ content, attachments });
+          if (signature === savedSignature) {
+            saveError = '';
+            updateSaveState();
+            return true;
+          }
+          const savedIds = new Set(attachments.map((item) => item.id));
+          const removedSnapshot = removedIds.slice();
+          saving = true;
+          saveError = '';
+          updateSaveState();
+          try {
+            await api.patch(`/api/memos/${memo.id}`, { content, attachments });
+            savedSignature = signature;
+            saved = true;
+            hasSaved = true;
+            lastSavedAt = `${pad2(new Date().getHours())}:${pad2(new Date().getMinutes())}`;
+            for (let index = addedIds.length - 1; index >= 0; index -= 1) {
+              if (savedIds.has(addedIds[index])) addedIds.splice(index, 1);
+            }
+            if (removedSnapshot.length) {
+              for (let index = removedIds.length - 1; index >= 0; index -= 1) {
+                if (removedSnapshot.includes(removedIds[index])) removedIds.splice(index, 1);
+              }
+              await deleteMediaMany(removedSnapshot);
+            }
+            return true;
+          } catch (error) {
+            saveError = error.message || '保存失败';
+            return false;
+          } finally {
+            saving = false;
+            updateSaveState();
+            if (!closed && currentSignature() !== savedSignature) scheduleAutoSave(450);
+          }
+        }
+
+        function persist(options = {}) {
+          const task = saveChain.then(() => doPersist(options));
+          saveChain = task.catch(() => false);
+          return task;
+        }
+
+        flushOnClose = () => {
+          clearTimeout(autoSaveTimer);
+          autoSaveTimer = null;
+          return persist();
+        };
 
         function renderEditMedia() {
           editBox.innerHTML = editAttachments.length
@@ -1086,13 +1299,19 @@ export async function render(container) {
           }
           if (list.length > room) toast(`最多还能添加 ${room} 个`, 'error', 2200);
           editBusy += 1;
+          let changed = false;
           try {
             for (const file of list.slice(0, room)) {
               try {
                 const { meta, blob } = await prepareAttachment(file);
                 await putMedia(meta.id, blob);
+                if (closed) {
+                  await deleteMedia(meta.id);
+                  continue;
+                }
                 editAttachments.push({ ...meta, previewUrl: await getMediaUrl(meta.id) });
                 addedIds.push(meta.id);
+                changed = true;
                 renderEditMedia();
               } catch (error) {
                 toast(error.message, 'error', 3200);
@@ -1100,6 +1319,9 @@ export async function render(container) {
             }
           } finally {
             editBusy -= 1;
+            if (!closed && (changed || currentSignature() !== savedSignature)) {
+              scheduleAutoSave(250);
+            }
           }
         }
 
@@ -1110,13 +1332,10 @@ export async function render(container) {
           const index = editAttachments.findIndex((item) => item.id === id);
           if (index < 0) return;
           editAttachments.splice(index, 1);
-          if (addedIds.includes(id)) {
-            addedIds.splice(addedIds.indexOf(id), 1);
-            await deleteMedia(id);
-          } else {
-            removedIds.push(id);
-          }
+          if (addedIds.includes(id)) addedIds.splice(addedIds.indexOf(id), 1);
+          removedIds.push(id);
           renderEditMedia();
+          scheduleAutoSave(250);
         });
 
         for (const [input, getFiles] of [
@@ -1141,36 +1360,46 @@ export async function render(container) {
         );
 
         renderEditMedia();
-        root.querySelector('[data-cancel]').addEventListener('click', close);
+        updateSaveState();
+        contentEl.addEventListener('input', () => {
+          autoGrowTextarea(contentEl);
+          scheduleAutoSave(700);
+        });
+
+        root.querySelector('[data-cancel]').addEventListener('click', () => {
+          clearTimeout(autoSaveTimer);
+          autoSaveTimer = null;
+          close();
+        });
         form.addEventListener('submit', async (event) => {
           event.preventDefault();
+          clearTimeout(autoSaveTimer);
+          autoSaveTimer = null;
           if (editBusy) {
             toast('图片 / 视频正在处理，请稍候', 'error', 2200);
             return;
           }
-          const content = form.elements.content.value.trim();
-          if (!content && !editAttachments.length) {
-            form.elements.content.focus();
-            toast('写点什么，或添加图片 / 视频', 'error', 2200);
-            return;
-          }
+          if (saveButton) saveButton.disabled = true;
           try {
-            await api.patch(`/api/memos/${memo.id}`, {
-              content,
-              attachments: editAttachments.map(attachmentMeta),
-            });
-            saved = true;
-            if (removedIds.length) await deleteMediaMany(removedIds);
-            toast('随记已更新', 'success');
+            const ok = await persist({ final: true });
+            if (!ok) return;
+            toast('随记已更新', 'success', 1600);
             close();
-            refresh();
-          } catch (error) {
-            toast(error.message, 'error');
+          } finally {
+            if (saveButton) saveButton.disabled = false;
           }
         });
       },
       onClose() {
-        if (!saved && addedIds.length) deleteMediaMany(addedIds);
+        closed = true;
+        const flushing = flushOnClose ? flushOnClose() : Promise.resolve(true);
+        flushing.finally(async () => {
+          if (addedIds.length) {
+            const leftovers = addedIds.splice(0);
+            await deleteMediaMany(leftovers);
+          }
+          if (saved && location.hash.startsWith('#/memos')) refresh();
+        });
       },
     });
     return modal;

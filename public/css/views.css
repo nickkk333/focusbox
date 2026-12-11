@@ -451,6 +451,13 @@
   box-shadow: none;
 }
 
+.memo-edit-input {
+  min-height: 76px;
+  max-height: 160px;
+  resize: vertical;
+  overflow-y: auto;
+}
+
 .memo-md-toolbar {
   display: flex;
   align-items: center;
@@ -503,6 +510,69 @@
 
 .memo-md-toolbar button.md-link {
   padding: 0 10px;
+}
+
+.memo-md-toolbar button.md-emoji {
+  padding: 0 9px;
+  font-size: 17px;
+}
+
+.memo-emoji-panel {
+  display: grid;
+  gap: 10px;
+  max-height: 210px;
+  padding: 10px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-soft);
+}
+
+.memo-emoji-panel[hidden] {
+  display: none;
+}
+
+.memo-composer .memo-emoji-panel {
+  margin-top: 8px;
+}
+
+.memo-emoji-group {
+  display: grid;
+  gap: 6px;
+}
+
+.memo-emoji-label {
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+}
+
+.memo-emoji-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(38px, 1fr));
+  gap: 4px;
+}
+
+.memo-emoji-grid button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 38px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  font-size: 20px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.memo-emoji-grid button:hover {
+  border-color: var(--border);
+  background: var(--bg-elevated);
+}
+
+.memo-emoji-grid button:active {
+  transform: scale(0.94);
 }
 
 .memo-composer-foot {
@@ -1008,6 +1078,22 @@
 
 .memo-edit-media .memo-pending-media .hint {
   margin: 0;
+}
+
+.memo-edit-foot {
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+
+.memo-edit-foot .modal-actions {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: 6px;
+  margin-left: auto;
+}
+
+.memo-edit-save {
+  margin-right: auto;
 }
 
 .memo-lightbox {
