@@ -13,6 +13,13 @@ import {
 } from '../native.js';
 import { checkForUpdate, installUpdate, updaterAvailable } from '../updater.js';
 import {
+  getSyncStatus,
+  isSyncEnabled,
+  setSyncEnabled,
+  syncNow,
+  syncResultText,
+} from '../sync.js';
+import {
   loadWebdavConfig,
   saveWebdavConfig,
   testWebdav,
@@ -32,6 +39,20 @@ function lastBackupText(config) {
   const date = new Date(config.lastBackupAt);
   if (Number.isNaN(date.getTime())) return '还没有备份过';
   return `上次备份：${date.toLocaleString('zh-CN', { hour12: false })}`;
+}
+
+function syncStatusLabel() {
+  const status = getSyncStatus();
+  if (status.lastError) return `上次同步失败：${status.lastError}`;
+  if (!status.lastSyncAt) {
+    return isSyncEnabled() ? '已启用，等待首次同步' : '未启用自动同步';
+  }
+  const date = new Date(status.lastSyncAt);
+  const time = Number.isNaN(date.getTime())
+    ? status.lastSyncAt
+    : date.toLocaleString('zh-CN', { hour12: false });
+  const detail = status.lastResult ? syncResultText(status.lastResult) : '';
+  return `上次同步：${time}${detail ? ` · ${detail}` : ''}`;
 }
 
 function localMonthsHtml(months) {
@@ -90,6 +111,7 @@ export async function render(container) {
   let webdav = loadWebdavConfig();
   const localMonths = await listLocalMonths().catch(() => []);
   const thisMonth = currentMonthKey();
+  const syncEnabled = isSyncEnabled();
 
   container.innerHTML = `
     <div class="settings-grid">
@@ -278,12 +300,42 @@ export async function render(container) {
           <p class="backup-empty">保存配置后点击「刷新月份」读取云端备份。</p>
         </div>
         <p class="backup-status" id="backup-status"></p>
+
+        <div class="divider"></div>
+        <div class="sync-block">
+          <div class="data-action-row">
+            <div>
+              <strong>跨设备同步</strong>
+              <p>手机和电脑使用同一个 WebDAV 目录自动同步全部记录与附件。电脑端需先运行桌面服务，再用浏览器打开本页面。</p>
+            </div>
+            <label class="switch-row sync-switch">
+              <span class="switch-label">自动同步</span>
+              <input type="checkbox" id="sync-enabled" ${syncEnabled ? 'checked' : ''} />
+              <span class="switch" aria-hidden="true"></span>
+            </label>
+          </div>
+          <div class="data-action-row">
+            <div>
+              <strong>立即同步</strong>
+              <p id="sync-status">${esc(syncStatusLabel())}</p>
+            </div>
+            <button type="button" class="btn btn-soft" id="sync-now">${icon('refresh', 16)}立即同步</button>
+          </div>
+          <div class="setting-note">
+            <span class="settings-icon small">${icon('info', 16)}</span>
+            <p>
+              同步按记录合并：两端修改同一条内容时，以最后修改时间为准；删除也会同步到其他设备。
+              附件只在需要时传输，并始终保留原始文件。电脑端在项目目录运行
+              <code>npm run desktop</code>，再打开终端提示的地址即可。
+            </p>
+          </div>
+        </div>
       </section>
 
       <section class="card settings-card settings-wide">
         <div class="card-head">
           <div>
-            <h3>手机数据</h3>
+            <h3>本机数据</h3>
             <p>按月清理本机随记，云端备份不受影响</p>
           </div>
           <span class="settings-icon">${icon('trash', 18)}</span>
@@ -310,7 +362,7 @@ export async function render(container) {
           <span class="about-logo">${LOGO_SVG}</span>
           <div>
             <h3>专注盒子</h3>
-            <p>版本 v1.6.1 · 简体中文</p>
+            <p>版本 v1.7.0 · 简体中文</p>
           </div>
         </div>
         <p class="about-desc">
@@ -543,7 +595,7 @@ export async function render(container) {
 
   if (!updaterAvailable()) {
     if (checkUpdateButton) checkUpdateButton.hidden = true;
-    setUpdateStatus('应用内更新仅在 Android 安装包中可用，当前版本为 v1.6.1。');
+    setUpdateStatus('应用内更新仅在 Android 安装包中可用，当前版本为 v1.7.0。');
   } else {
     checkUpdateButton.addEventListener('click', async () => {
       if (pendingUpdate) {
@@ -585,7 +637,7 @@ export async function render(container) {
         return;
       }
       if (!result.available) {
-        setUpdateStatus(`已是最新版本 v${result.currentVersion || '1.6.1'}。`);
+        setUpdateStatus(`已是最新版本 v${result.currentVersion || '1.7.0'}。`);
         return;
       }
       pendingUpdate = result;
@@ -609,6 +661,7 @@ export async function render(container) {
       password: form.elements.password.value,
       directory: form.elements.directory.value.trim() || 'FocusBox',
       lastBackupAt: webdav.lastBackupAt,
+      lastSyncAt: webdav.lastSyncAt,
     };
   }
 
@@ -692,6 +745,7 @@ export async function render(container) {
     webdav = saveWebdavConfig(config);
     setWebdavStatus(lastBackupText(webdav));
     toast('网盘配置已保存（仅保存在本机）', 'success');
+    if (isSyncEnabled()) bus.emit('sync-request');
   });
 
   container.querySelector('#webdav-test').addEventListener('click', async (event) => {
@@ -710,6 +764,62 @@ export async function render(container) {
     } finally {
       setBusy(button, false);
     }
+  });
+
+  const syncEnabledInput = container.querySelector('#sync-enabled');
+  const syncNowButton = container.querySelector('#sync-now');
+  const syncStatusLine = container.querySelector('#sync-status');
+
+  function updateSyncStatus(message, error = false) {
+    if (!syncStatusLine) return;
+    syncStatusLine.textContent = message || syncStatusLabel();
+    syncStatusLine.classList.toggle('error', Boolean(error));
+  }
+
+  syncEnabledInput?.addEventListener('change', () => {
+    const enabled = syncEnabledInput.checked;
+    setSyncEnabled(enabled);
+    if (enabled && !readWebdavForm().url) {
+      toast('请先填写 WebDAV 地址并保存配置', 'error');
+    }
+    updateSyncStatus();
+  });
+
+  syncNowButton?.addEventListener('click', async (event) => {
+    const button = event.currentTarget;
+    const config = readWebdavForm();
+    if (!config.url) {
+      toast('请先填写 WebDAV 地址', 'error');
+      webdavForm.elements.url.focus();
+      return;
+    }
+    // 立即同步前先把表单里的地址写入本机，避免用户改了地址却没点保存。
+    webdav = saveWebdavConfig(config);
+    setBusy(button, true, '同步中…');
+    updateSyncStatus('准备同步…');
+    try {
+      const result = await syncNow({
+        manual: true,
+        onProgress(progress) {
+          updateSyncStatus(progress?.message || '同步中…');
+        },
+      });
+      webdav = loadWebdavConfig();
+      setWebdavStatus(lastBackupText(webdav));
+      updateSyncStatus();
+      toast(`同步完成：${syncResultText(result)}`, 'success', 5000);
+      await refreshCloudMonths({ silent: true });
+      bus.emit('badges-refresh');
+    } catch (error) {
+      updateSyncStatus(error.message, true);
+      toast(error.message, 'error', 5000);
+    } finally {
+      setBusy(button, false);
+    }
+  });
+
+  const offSyncStatus = bus.on('sync-status', () => {
+    if (container.isConnected) updateSyncStatus();
   });
 
   container.querySelector('#cloud-backup').addEventListener('click', async (event) => {
@@ -826,4 +936,8 @@ export async function render(container) {
       toast(error.message, 'error');
     }
   });
+
+  return () => {
+    offSyncStatus();
+  };
 }

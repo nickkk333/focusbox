@@ -11,10 +11,38 @@
 const STORAGE_KEY = 'focusbox.local.v2';
 const NOTIFICATIONS_KEY = 'focusbox.local.notifications.v2';
 // 与 package.json / MainActivity 的发布版本一致；离线 APK 没有运行时配置文件，故内置常量。
-const VERSION = '1.6.1';
+const VERSION = '1.7.0';
 const PALETTE = ['#ef5b4c', '#f59e0b', '#2f9e79', '#4c7bf4', '#8b5cf6', '#ec4899', '#14b8a6', '#64748b'];
 const MODES = ['focus', 'short', 'long'];
 const TASK_TYPES = ['single', 'daily'];
+const SYNC_COLLECTIONS = [
+  'projects',
+  'tasks',
+  'checkins',
+  'subtasks',
+  'timeEntries',
+  'memos',
+  'sessions',
+];
+const ID_NAMESPACE_SIZE = 1000000000;
+const ID_NAMESPACE_LIMIT = 9000000;
+const DELETED_RETENTION_DAYS = 180;
+
+function emptyDeletedMap() {
+  const map = {};
+  for (const key of SYNC_COLLECTIONS) map[key] = {};
+  return map;
+}
+
+/** 与属性顺序无关的 JSON，用于时间戳相同时的稳定决胜。 */
+function stableStringify(value) {
+  if (value === null || typeof value !== 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return `[${value.map(stableStringify).join(',')}]`;
+  return `{${Object.keys(value)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${stableStringify(value[key])}`)
+    .join(',')}}`;
+}
 
 const SETTINGS_DEFAULTS = Object.freeze({
   focusMinutes: 25,
@@ -414,6 +442,9 @@ function withinWindow(nowTime, targetTime) {
 export function createLocalApi({
   storage = (typeof localStorage !== 'undefined' ? localStorage : undefined),
   now = () => new Date(),
+  // 桌面电脑首次启动时不写入示例内容，避免与手机上的默认项目产生同 ID 冲突；
+  // Android 仍然保留首次安装的三条示例项目与欢迎随记。
+  seed = true,
 } = {}) {
   // 退化成内存 Map，保证 Node 测试可用（不依赖 window）。
   let backend = storage;
@@ -447,15 +478,157 @@ export function createLocalApi({
     // 应用内消息保存在独立 key 中，不进入备份文件，与服务端 export 行为一致。
     notifications: [],
   };
+  // 跨设备同步的本地元数据，不进入月度备份文件。
+  state.sync = {
+    deviceId: '',
+    namespace: 0,
+    settingsUpdatedAt: '',
+    pristine: false,
+    deleted: emptyDeletedMap(),
+  };
   // 番茄结束提醒只在应用运行期间有效。
   let timerReminder = null;
   // seeded 标记：key 已存在即视为已初始化，避免重新注入欢迎内容。
   let seeded = false;
 
-  function nextId(collection) {
+  function idBase() {
+    return (state.sync.namespace || 1) * ID_NAMESPACE_SIZE;
+  }
+
+  // 新记录使用「设备命名空间 + 本机序号」的 ID，避免手机和电脑各自自增时
+  // 生成相同的数字 ID。升级前的旧记录保持原 ID，不做迁移。
+  function nextId(collection, key) {
+    const base = idBase();
+    const limit = base + ID_NAMESPACE_SIZE;
     let max = 0;
-    for (const item of collection) if (typeof item.id === 'number' && item.id > max) max = item.id;
-    return max + 1;
+    for (const item of collection) {
+      if (typeof item.id === 'number' && item.id >= base && item.id < limit && item.id > max) {
+        max = item.id;
+      }
+    }
+    const deleted = state.sync.deleted?.[key];
+    if (deleted) {
+      for (const raw of Object.keys(deleted)) {
+        const id = Number(raw);
+        if (Number.isFinite(id) && id >= base && id < limit && id > max) max = id;
+      }
+    }
+    return max ? max + 1 : base + 1;
+  }
+
+  function nextDeviceId() {
+    try {
+      if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return crypto.randomUUID();
+      }
+    } catch (_) {
+      /* 回退到随机字符串 */
+    }
+    return `dev-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  }
+
+  function ensureSyncMeta() {
+    if (!state.sync || typeof state.sync !== 'object') {
+      state.sync = { deviceId: '', namespace: 0, settingsUpdatedAt: '', pristine: false, deleted: emptyDeletedMap() };
+    }
+    if (!state.sync.deviceId) state.sync.deviceId = nextDeviceId();
+    if (!state.sync.namespace) {
+      let hash = 0;
+      for (const char of String(state.sync.deviceId)) {
+        hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+      }
+      state.sync.namespace = (hash % ID_NAMESPACE_LIMIT) + 1;
+    }
+    if (!state.sync.deleted || typeof state.sync.deleted !== 'object') {
+      state.sync.deleted = emptyDeletedMap();
+    }
+    for (const key of SYNC_COLLECTIONS) {
+      if (!state.sync.deleted[key] || typeof state.sync.deleted[key] !== 'object') {
+        state.sync.deleted[key] = {};
+      }
+    }
+    if (typeof state.sync.pristine !== 'boolean') state.sync.pristine = false;
+    if (typeof state.sync.settingsUpdatedAt !== 'string') state.sync.settingsUpdatedAt = '';
+  }
+
+  function markDeleted(key, id, at = nowIso()) {
+    if (!SYNC_COLLECTIONS.includes(key) || id == null) return;
+    const map = state.sync.deleted[key] || (state.sync.deleted[key] = {});
+    const raw = String(id);
+    const previous = map[raw] || '';
+    if (at > previous) map[raw] = at;
+  }
+
+  function clearDeleted(key, id) {
+    if (state.sync.deleted?.[key]) delete state.sync.deleted[key][String(id)];
+  }
+
+  // 旧版本没有 seed 标记；按默认名称识别仍未被修改过的示例记录，
+  // 让升级后的第一轮同步也能避免重复的「工作 / 生活 / 学习」。
+  function markLegacySeeds() {
+    const defaults = new Map([
+      ['工作', '#ef5b4c'],
+      ['生活', '#2f9e79'],
+      ['学习', '#4c7bf4'],
+    ]);
+    for (const project of state.projects) {
+      if (project.seed !== undefined) continue;
+      if (
+        defaults.get(project.name) === project.color &&
+        !project.updatedAt
+      ) {
+        project.seed = true;
+      }
+    }
+    for (const memo of state.memos) {
+      if (memo.seed !== undefined) continue;
+      if (
+        String(memo.content || '').startsWith('# 欢迎使用专注盒子') &&
+        memo.pinned === true &&
+        Array.isArray(memo.attachments) &&
+        memo.attachments.length === 0
+      ) {
+        memo.seed = true;
+      }
+    }
+  }
+
+  function syncRecordTime(key, record) {
+    if (!record) return '';
+    let time = '';
+    if (key === 'checkins') {
+      time = record.createdAt || (record.date ? `${record.date}T00:00:00.000Z` : '');
+    } else if (key === 'timeEntries') {
+      time = record.createdAt || '';
+    } else if (key === 'sessions') {
+      time = record.updatedAt || record.endedAt || record.startedAt || '';
+    } else {
+      time = record.updatedAt || record.createdAt || '';
+    }
+    // 从月度备份主动恢复的记录会带上恢复时间，用于压过同步删除墓碑；
+    // 之后的正常编辑仍以 updatedAt 为准。
+    const resurrected = record.resurrectedAt || '';
+    return resurrected > time ? resurrected : time;
+  }
+
+  function pruneDeleted() {
+    const cutoff = new Date(nowDate().getTime() - DELETED_RETENTION_DAYS * 86400000).toISOString();
+    for (const key of SYNC_COLLECTIONS) {
+      const map = state.sync.deleted?.[key];
+      if (!map) continue;
+      for (const [id, at] of Object.entries(map)) {
+        if (!at || at < cutoff) delete map[id];
+      }
+    }
+  }
+
+  function syncCounts() {
+    return {
+      projects: state.projects.length,
+      tasks: state.tasks.length,
+      memos: state.memos.length,
+      sessions: state.sessions.length,
+    };
   }
 
   function nextFrom(used) {
@@ -489,9 +662,22 @@ export function createLocalApi({
     };
   }
 
-  function persist() {
+  function persist(keepPristine = false) {
+    if (!keepPristine) state.sync.pristine = false;
     try {
-      backend.setItem(STORAGE_KEY, JSON.stringify(buildSnapshot()));
+      backend.setItem(
+        STORAGE_KEY,
+        JSON.stringify({
+          ...buildSnapshot(),
+          sync: {
+            deviceId: state.sync.deviceId,
+            namespace: state.sync.namespace,
+            settingsUpdatedAt: state.sync.settingsUpdatedAt,
+            pristine: state.sync.pristine,
+            deleted: state.sync.deleted,
+          },
+        })
+      );
     } catch (_) {
       /* 存储不可用时静默降级，内存状态仍可用 */
     }
@@ -911,18 +1097,29 @@ export function createLocalApi({
 
   function buildSeed() {
     const createdAt = nowIso();
-    state.projects = [
-      { id: 1, name: '工作', color: '#ef5b4c', createdAt },
-      { id: 2, name: '生活', color: '#2f9e79', createdAt },
-      { id: 3, name: '学习', color: '#4c7bf4', createdAt },
-    ];
+    state.projects = [];
+    for (const [name, color] of [
+      ['工作', '#ef5b4c'],
+      ['生活', '#2f9e79'],
+      ['学习', '#4c7bf4'],
+    ]) {
+      state.projects.push({
+        id: nextId(state.projects, 'projects'),
+        name,
+        color,
+        seed: true,
+        createdAt,
+        updatedAt: createdAt,
+      });
+    }
     state.memos = [
       {
-        id: 1,
+        id: nextId(state.memos, 'memos'),
         content: WELCOME_MEMO,
         tags: ['使用指南', '专注'],
         pinned: true,
         archived: false,
+        seed: true,
         attachments: [],
         createdAt: minuteIso(createdAt),
         updatedAt: minuteIso(createdAt),
@@ -934,8 +1131,11 @@ export function createLocalApi({
     state.timeEntries = [];
     state.sessions = [];
     state.settings = { ...SETTINGS_DEFAULTS };
+    state.sync.deleted = emptyDeletedMap();
+    state.sync.settingsUpdatedAt = nowIso();
+    state.sync.pristine = true;
     seeded = true;
-    persist();
+    persist(true);
   }
 
   function load() {
@@ -949,6 +1149,7 @@ export function createLocalApi({
       try {
         const data = JSON.parse(raw);
         if (data && typeof data === 'object') {
+          const hadSyncMeta = Boolean(data.sync && typeof data.sync === 'object');
           state.projects = Array.isArray(data.projects) ? data.projects : [];
           state.tasks = Array.isArray(data.tasks) ? data.tasks : [];
           state.checkins = Array.isArray(data.checkins) ? data.checkins : [];
@@ -960,6 +1161,28 @@ export function createLocalApi({
             data.settings && typeof data.settings === 'object' ? data.settings : {},
             SETTINGS_DEFAULTS
           );
+          if (data.sync && typeof data.sync === 'object') {
+            state.sync = {
+              deviceId: typeof data.sync.deviceId === 'string' ? data.sync.deviceId : '',
+              namespace: asInt(data.sync.namespace, {
+                min: 0,
+                max: ID_NAMESPACE_LIMIT,
+                fallback: 0,
+              }),
+              settingsUpdatedAt:
+                typeof data.sync.settingsUpdatedAt === 'string' ? data.sync.settingsUpdatedAt : '',
+              pristine: Boolean(data.sync.pristine),
+              deleted:
+                data.sync.deleted && typeof data.sync.deleted === 'object'
+                  ? data.sync.deleted
+                  : emptyDeletedMap(),
+            };
+          }
+          ensureSyncMeta();
+          markLegacySeeds();
+          // 旧版数据没有同步元信息，首次升级时写入设备 ID 与种子标记，
+          // 避免每次启动重新生成命名空间。
+          if (!hadSyncMeta) persist(state.sync.pristine);
           seeded = true;
           loadNotifications();
           return;
@@ -968,7 +1191,25 @@ export function createLocalApi({
         /* 解析失败按首次启动处理 */
       }
     }
-    buildSeed();
+    ensureSyncMeta();
+    if (seed) {
+      buildSeed();
+    } else {
+      state.projects = [];
+      state.tasks = [];
+      state.checkins = [];
+      state.subtasks = [];
+      state.timeEntries = [];
+      state.memos = [];
+      state.sessions = [];
+      state.settings = { ...SETTINGS_DEFAULTS };
+      state.sync.deleted = emptyDeletedMap();
+      state.sync.settingsUpdatedAt = nowIso();
+      state.sync.pristine = true;
+      seeded = true;
+      persist(true);
+    }
+    markLegacySeeds();
     loadNotifications();
   }
 
@@ -1158,6 +1399,7 @@ export function createLocalApi({
   function patchSettings(body) {
     if (!body || typeof body !== 'object' || Array.isArray(body)) throw httpError(400, '设置内容格式错误');
     state.settings = normalizeSettings(body, state.settings);
+    state.sync.settingsUpdatedAt = nowIso();
     persist();
     return { settings: { ...state.settings } };
   }
@@ -1174,8 +1416,10 @@ export function createLocalApi({
     const name = asText(body.name, { max: 60 }).trim();
     if (!name) throw httpError(400, '项目名称不能为空');
     const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? body.color : PALETTE[0];
-    const project = { id: nextId(state.projects), name, color, createdAt: nowIso() };
+    const createdAt = nowIso();
+    const project = { id: nextId(state.projects, 'projects'), name, color, createdAt, updatedAt: createdAt };
     state.projects.push(project);
+    clearDeleted('projects', project.id);
     persist();
     // 服务端此处用 SELECT * 取行，未计算 open_tasks / total_tasks，故为 0。
     return { project: mapProject(project, undefined, false) };
@@ -1190,6 +1434,8 @@ export function createLocalApi({
     const color = /^#[0-9a-fA-F]{6}$/.test(String(body.color || '')) ? body.color : project.color;
     project.name = name;
     project.color = color;
+    project.seed = false;
+    project.updatedAt = nowIso();
     persist();
     const date = validDateOrToday(q.date, nowIso());
     return { project: mapProject(project, date) };
@@ -1200,8 +1446,15 @@ export function createLocalApi({
     const project = state.projects.find((p) => p.id === id);
     if (!project) throw httpError(404, '项目不存在');
     state.projects = state.projects.filter((p) => p.id !== id);
+    markDeleted('projects', id);
     // projects 被删除时 tasks.project_id 通过 ON DELETE SET NULL 置空。
-    for (const task of state.tasks) if (task.projectId === id) task.projectId = null;
+    const touchedAt = nowIso();
+    for (const task of state.tasks) {
+      if (task.projectId === id) {
+        task.projectId = null;
+        task.updatedAt = touchedAt;
+      }
+    }
     persist();
     return { ok: true };
   }
@@ -1311,7 +1564,7 @@ export function createLocalApi({
     if (startDate && dueDate && startDate > dueDate) throw httpError(400, '开始日期不能晚于截止日期');
     if (type === 'daily' && !dueDate) throw httpError(400, '每日打卡任务需要设置结束日期');
     const task = {
-      id: nextId(state.tasks),
+      id: nextId(state.tasks, 'tasks'),
       projectId,
       title,
       notes,
@@ -1326,6 +1579,7 @@ export function createLocalApi({
       updatedAt: createdAt,
     };
     state.tasks.push(task);
+    clearDeleted('tasks', task.id);
     persist();
     return { task: mapTask(task) };
   }
@@ -1396,8 +1650,14 @@ export function createLocalApi({
       if (!isDateInTaskRange(task, date)) throw httpError(400, '该日期不在打卡时间段内');
       const existing = state.checkins.find((c) => c.taskId === id && c.date === date);
       const checked = !existing;
-      if (existing) state.checkins = state.checkins.filter((c) => c.id !== existing.id);
-      else state.checkins.push({ id: nextId(state.checkins), taskId: id, date, createdAt: nowIso() });
+      if (existing) {
+        state.checkins = state.checkins.filter((c) => c.id !== existing.id);
+        markDeleted('checkins', existing.id);
+      } else {
+        const checkin = { id: nextId(state.checkins, 'checkins'), taskId: id, date, createdAt: nowIso() };
+        state.checkins.push(checkin);
+        clearDeleted('checkins', checkin.id);
+      }
       if (checked && date === localDateKey(nowDate())) recordTaskCompletionMemo(task, { daily: true });
       touchTask(id);
       const checkins = state.checkins.filter((c) => c.taskId === id).map((c) => c.date).sort();
@@ -1422,12 +1682,28 @@ export function createLocalApi({
     const id = parseId(idParam);
     const task = state.tasks.find((t) => t.id === id);
     if (!task) throw httpError(404, '任务不存在');
+    for (const row of state.checkins) {
+      if (row.taskId === id) markDeleted('checkins', row.id);
+    }
+    for (const row of state.subtasks) {
+      if (row.taskId === id) markDeleted('subtasks', row.id);
+    }
+    for (const row of state.timeEntries) {
+      if (row.taskId === id) markDeleted('timeEntries', row.id);
+    }
     state.checkins = state.checkins.filter((c) => c.taskId !== id);
     state.subtasks = state.subtasks.filter((s) => s.taskId !== id);
     state.timeEntries = state.timeEntries.filter((e) => e.taskId !== id);
     // sessions.task_id 通过 ON DELETE SET NULL 置空，记录本身保留。
-    for (const s of state.sessions) if (s.taskId === id) s.taskId = null;
+    const touchedAt = nowIso();
+    for (const s of state.sessions) {
+      if (s.taskId === id) {
+        s.taskId = null;
+        s.updatedAt = touchedAt;
+      }
+    }
     state.tasks = state.tasks.filter((t) => t.id !== id);
+    markDeleted('tasks', id);
     persist();
     return { ok: true };
   }
@@ -1437,8 +1713,17 @@ export function createLocalApi({
     if (!state.tasks.some((t) => t.id === taskId)) throw httpError(404, '任务不存在');
     const title = asText(body.title, { max: 300 }).trim();
     if (!title) throw httpError(400, '子任务内容不能为空');
-    const subtask = { id: nextId(state.subtasks), taskId, title, done: false, createdAt: nowIso() };
+    const createdAt = nowIso();
+    const subtask = {
+      id: nextId(state.subtasks, 'subtasks'),
+      taskId,
+      title,
+      done: false,
+      createdAt,
+      updatedAt: createdAt,
+    };
     state.subtasks.push(subtask);
+    clearDeleted('subtasks', subtask.id);
     touchTask(taskId);
     persist();
     return { subtask: mapSubtask(subtask) };
@@ -1453,6 +1738,7 @@ export function createLocalApi({
     const done = body.done === undefined ? subtask.done : Boolean(body.done);
     subtask.title = title;
     subtask.done = done;
+    subtask.updatedAt = nowIso();
     touchTask(subtask.taskId);
     persist();
     return { subtask: mapSubtask(subtask) };
@@ -1463,6 +1749,7 @@ export function createLocalApi({
     const subtask = state.subtasks.find((s) => s.id === subtaskId);
     if (!subtask) throw httpError(404, '子任务不存在');
     state.subtasks = state.subtasks.filter((s) => s.id !== subtaskId);
+    markDeleted('subtasks', subtaskId);
     touchTask(subtask.taskId);
     persist();
     return { ok: true };
@@ -1474,8 +1761,15 @@ export function createLocalApi({
     const minutes = asInt(body.minutes, { min: 1, max: 1440, fallback: 0 });
     if (!minutes) throw httpError(400, '请输入有效的分钟数（1-1440）');
     const note = asText(body.note, { max: 200 });
-    const entry = { id: nextId(state.timeEntries), taskId, minutes, note, createdAt: nowIso() };
+    const entry = {
+      id: nextId(state.timeEntries, 'timeEntries'),
+      taskId,
+      minutes,
+      note,
+      createdAt: nowIso(),
+    };
     state.timeEntries.push(entry);
+    clearDeleted('timeEntries', entry.id);
     touchTask(taskId);
     persist();
     return { timeEntry: mapTimeEntry(entry) };
@@ -1486,6 +1780,7 @@ export function createLocalApi({
     const entry = state.timeEntries.find((e) => e.id === entryId);
     if (!entry) throw httpError(404, '时间记录不存在');
     state.timeEntries = state.timeEntries.filter((e) => e.id !== entryId);
+    markDeleted('timeEntries', entryId);
     touchTask(entry.taskId);
     persist();
     return { ok: true };
@@ -1512,7 +1807,7 @@ export function createLocalApi({
     if (!text) return;
     const now = minuteIso(nowIso());
     state.memos.push({
-      id: nextId(state.memos),
+      id: nextId(state.memos, 'memos'),
       content: text,
       tags: extractTags(text),
       pinned: false,
@@ -1574,7 +1869,7 @@ export function createLocalApi({
     const tags = extractTags(content);
     const now = minuteIso(nowIso());
     const memo = {
-      id: nextId(state.memos),
+      id: nextId(state.memos, 'memos'),
       content,
       tags,
       pinned: Boolean(body.pinned),
@@ -1584,6 +1879,7 @@ export function createLocalApi({
       updatedAt: now,
     };
     state.memos.push(memo);
+    clearDeleted('memos', memo.id);
     persist();
     return { memo: mapMemo(memo) };
   }
@@ -1604,6 +1900,7 @@ export function createLocalApi({
     memo.attachments = attachments;
     memo.pinned = pinned;
     memo.archived = archived;
+    memo.seed = false;
     memo.updatedAt = minuteIso(nowIso());
     persist();
     return { memo: mapMemo(memo) };
@@ -1614,6 +1911,7 @@ export function createLocalApi({
     const memo = state.memos.find((m) => m.id === id);
     if (!memo) throw httpError(404, '随记不存在');
     state.memos = state.memos.filter((m) => m.id !== id);
+    markDeleted('memos', id);
     persist();
     return { ok: true };
   }
@@ -1657,15 +1955,17 @@ export function createLocalApi({
     }
     const completed = body.completed === false ? false : true;
     const session = {
-      id: nextId(state.sessions),
+      id: nextId(state.sessions, 'sessions'),
       taskId,
       mode,
       durationSeconds,
       startedAt,
       endedAt,
       completed,
+      updatedAt: endedAt,
     };
     state.sessions.push(session);
+    clearDeleted('sessions', session.id);
     persist();
     return { session: mapSessionWithTask(session) };
   }
@@ -1675,6 +1975,7 @@ export function createLocalApi({
     const session = state.sessions.find((s) => s.id === id);
     if (!session) throw httpError(404, '记录不存在');
     state.sessions = state.sessions.filter((s) => s.id !== id);
+    markDeleted('sessions', id);
     persist();
     return { ok: true };
   }
@@ -2283,6 +2584,18 @@ export function createLocalApi({
       added += 1;
     }
 
+    // 月度恢复是用户主动操作：恢复出来的记录应重新生效，
+    // 不能被同步删除记录再次清掉。给被恢复的记录打上恢复时间，
+    // 让它能压过云端较旧的删除墓碑。
+    for (const key of SYNC_COLLECTIONS) {
+      const deleted = state.sync.deleted[key] || {};
+      for (const row of state[key]) {
+        if (deleted[String(row.id)]) {
+          row.resurrectedAt = nowStr;
+          clearDeleted(key, row.id);
+        }
+      }
+    }
     persist();
     return {
       ok: true,
@@ -2317,6 +2630,7 @@ export function createLocalApi({
     if (!removed.length) return { ok: true, deleted: 0, attachmentIds: [] };
     const attachmentIds = new Set();
     for (const memo of removed) {
+      markDeleted('memos', memo.id);
       for (const attachment of Array.isArray(memo.attachments) ? memo.attachments : []) {
         if (attachment?.id) attachmentIds.add(attachment.id);
       }
@@ -2334,10 +2648,446 @@ export function createLocalApi({
     state.tasks = [];
     state.memos = [];
     state.projects = [];
+    // 「清空数据」只恢复本机初始状态，不删除网盘内容，也不向其他设备传播删除。
+    state.sync.deleted = emptyDeletedMap();
+    state.sync.settingsUpdatedAt = nowIso();
+    state.sync.pristine = true;
     clearNotifications();
     timerReminder = null;
     buildSeed();
     return { ok: true, settings: { ...state.settings } };
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /* 跨设备同步                                                                */
+  /* ------------------------------------------------------------------------ */
+
+  function cloneJson(value) {
+    try {
+      return JSON.parse(JSON.stringify(value));
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function normalizeDeleted(raw) {
+    const deleted = emptyDeletedMap();
+    if (!raw || typeof raw !== 'object') return deleted;
+    for (const key of SYNC_COLLECTIONS) {
+      const source = raw[key];
+      if (!source || typeof source !== 'object') continue;
+      for (const [id, at] of Object.entries(source)) {
+        if (!/^\d+$/.test(id) || typeof at !== 'string' || !at) continue;
+        deleted[key][id] = at;
+      }
+    }
+    return deleted;
+  }
+
+  function normalizedSyncRecord(key, row) {
+    if (!row || typeof row !== 'object') return null;
+    const id = asInt(row.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+    if (!id) return null;
+    const copy = cloneJson(row);
+    if (!copy) return null;
+    copy.id = id;
+    if (key === 'memos') {
+      const memo = normalizeMemoTimes(copy);
+      memo.attachments = sanitizeAttachments(copy.attachments);
+      memo.tags = Array.isArray(copy.tags)
+        ? copy.tags.map((tag) => asText(tag, { max: 32 })).slice(0, 20)
+        : extractTags(memo.content);
+      return memo;
+    }
+    if (key === 'projects') {
+      const name = asText(copy.name, { max: 60 }).trim();
+      if (!name) return null;
+      copy.name = name;
+      copy.color = /^#[0-9a-fA-F]{6}$/.test(String(copy.color || '')) ? copy.color : '#ef5b4c';
+      copy.createdAt = isoOrNull(copy.createdAt) || nowIso();
+      copy.updatedAt = isoOrNull(copy.updatedAt) || copy.createdAt;
+      return copy;
+    }
+    if (key === 'tasks') {
+      const title = asText(copy.title, { max: 300 }).trim();
+      if (!title) return null;
+      copy.title = title;
+      copy.createdAt = isoOrNull(copy.createdAt) || nowIso();
+      copy.updatedAt = isoOrNull(copy.updatedAt) || copy.createdAt;
+      return copy;
+    }
+    if (key === 'checkins') {
+      const taskId = asInt(copy.taskId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      if (!taskId || !DATE_RE.test(String(copy.date || ''))) return null;
+      copy.taskId = taskId;
+      copy.createdAt = isoOrNull(copy.createdAt) || nowIso();
+      return copy;
+    }
+    if (key === 'subtasks') {
+      const taskId = asInt(copy.taskId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      const title = asText(copy.title, { max: 300 }).trim();
+      if (!taskId || !title) return null;
+      copy.taskId = taskId;
+      copy.title = title;
+      copy.done = Boolean(copy.done);
+      copy.createdAt = isoOrNull(copy.createdAt) || nowIso();
+      copy.updatedAt = isoOrNull(copy.updatedAt) || copy.createdAt;
+      return copy;
+    }
+    if (key === 'timeEntries') {
+      const taskId = asInt(copy.taskId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      if (!taskId) return null;
+      copy.taskId = taskId;
+      copy.minutes = asInt(copy.minutes, { min: 1, max: 1440, fallback: 1 });
+      copy.note = asText(copy.note, { max: 200 });
+      copy.createdAt = isoOrNull(copy.createdAt) || nowIso();
+      return copy;
+    }
+    if (key === 'sessions') {
+      copy.mode = MODES.includes(copy.mode) ? copy.mode : 'focus';
+      copy.durationSeconds = asInt(copy.durationSeconds, { min: 1, max: 86400, fallback: 60 });
+      copy.startedAt = isoOrNull(copy.startedAt) || nowIso();
+      copy.endedAt = isoOrNull(copy.endedAt) || copy.startedAt;
+      copy.completed = copy.completed !== false;
+      copy.updatedAt = isoOrNull(copy.updatedAt) || copy.endedAt;
+      return copy;
+    }
+    return copy;
+  }
+
+  function deletedCount(deleted) {
+    let count = 0;
+    for (const key of SYNC_COLLECTIONS) count += Object.keys(deleted[key] || {}).length;
+    return count;
+  }
+
+  function exportSyncState() {
+    ensureSyncMeta();
+    return {
+      app: 'focusbox-sync',
+      schema: 1,
+      exportedAt: nowIso(),
+      deviceId: state.sync.deviceId,
+      namespace: state.sync.namespace,
+      pristine: state.sync.pristine,
+      settingsUpdatedAt: state.sync.settingsUpdatedAt,
+      snapshot: buildSnapshot(),
+      deleted: state.sync.deleted,
+    };
+  }
+
+  function hasSnapshotRecords(snapshot) {
+    if (!snapshot || typeof snapshot !== 'object') return false;
+    for (const key of SYNC_COLLECTIONS) {
+      if (Array.isArray(snapshot[key]) && snapshot[key].length) return true;
+    }
+    return false;
+  }
+
+  function adoptSyncState(incoming, source) {
+    const snapshot = incoming.snapshot && typeof incoming.snapshot === 'object' ? incoming.snapshot : {};
+    const next = {};
+    for (const key of SYNC_COLLECTIONS) {
+      const rows = Array.isArray(snapshot[key]) ? snapshot[key] : [];
+      next[key] = rows.map((row) => normalizedSyncRecord(key, row)).filter(Boolean);
+    }
+    state.projects = next.projects;
+    state.tasks = next.tasks;
+    state.checkins = next.checkins;
+    state.subtasks = next.subtasks;
+    state.timeEntries = next.timeEntries;
+    state.memos = next.memos;
+    state.sessions = next.sessions;
+    state.settings = normalizeSettings(
+      snapshot.settings && typeof snapshot.settings === 'object' ? snapshot.settings : {},
+      SETTINGS_DEFAULTS
+    );
+    state.sync.deleted = normalizeDeleted(incoming.deleted);
+    state.sync.settingsUpdatedAt =
+      typeof incoming.settingsUpdatedAt === 'string' ? incoming.settingsUpdatedAt : nowIso();
+    state.sync.pristine = !hasSnapshotRecords(snapshot);
+    cleanupSyncRelations(false);
+    dedupeSeedRecords();
+    persist();
+    return {
+      ok: true,
+      adopted: true,
+      source,
+      changed: true,
+      added: snapshotCount(snapshot),
+      updated: 0,
+      deleted: 0,
+      counts: syncCounts(),
+    };
+  }
+
+  function snapshotCount(snapshot) {
+    let count = 0;
+    for (const key of SYNC_COLLECTIONS) {
+      if (Array.isArray(snapshot?.[key])) count += snapshot[key].length;
+    }
+    return count;
+  }
+
+  function cleanupSyncRelations(markOrphans = true) {
+    const projectIds = new Set(state.projects.map((row) => row.id));
+    const taskIds = new Set(state.tasks.map((row) => row.id));
+    const touchedAt = nowIso();
+    for (const task of state.tasks) {
+      if (task.projectId != null && !projectIds.has(task.projectId)) {
+        task.projectId = null;
+        task.updatedAt = touchedAt;
+      }
+    }
+    for (const session of state.sessions) {
+      if (session.taskId != null && !taskIds.has(session.taskId)) {
+        session.taskId = null;
+        session.updatedAt = touchedAt;
+      }
+    }
+    for (const key of ['checkins', 'subtasks', 'timeEntries']) {
+      const keep = [];
+      for (const row of state[key]) {
+        if (taskIds.has(row.taskId)) {
+          keep.push(row);
+        } else if (markOrphans) {
+          markDeleted(key, row.id);
+        }
+      }
+      state[key] = keep;
+    }
+  }
+
+  // 两台设备各自首次安装时都会生成「工作 / 生活 / 学习」和欢迎随记。
+  // 如果新设备在首次同步前先写了内容，同步时会产生两套默认记录。
+  // 这里只合并仍带 seed 标记的默认记录，并保留创建时间更早的一套。
+  function dedupeSeedRecords() {
+    const projectGroups = new Map();
+    for (const project of state.projects) {
+      if (!project?.seed) continue;
+      const key = `${project.name}\u0000${project.color}`;
+      const list = projectGroups.get(key) || [];
+      list.push(project);
+      projectGroups.set(key, list);
+    }
+    const projectReplacements = new Map();
+    for (const list of projectGroups.values()) {
+      if (list.length < 2) continue;
+      list.sort((a, b) => {
+        if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+        return a.id - b.id;
+      });
+      const winner = list[0];
+      for (const loser of list.slice(1)) {
+        projectReplacements.set(loser.id, winner.id);
+        markDeleted('projects', loser.id);
+      }
+    }
+    if (projectReplacements.size) {
+      state.projects = state.projects.filter(
+        (project) => !projectReplacements.has(project.id)
+      );
+      const touchedAt = nowIso();
+      for (const task of state.tasks) {
+        const replacement = projectReplacements.get(task.projectId);
+        if (replacement != null) {
+          task.projectId = replacement;
+          task.updatedAt = touchedAt;
+        }
+      }
+    }
+
+    const memoGroups = new Map();
+    for (const memo of state.memos) {
+      if (!memo?.seed) continue;
+      const key = String(memo.content || '');
+      const list = memoGroups.get(key) || [];
+      list.push(memo);
+      memoGroups.set(key, list);
+    }
+    const removeMemos = new Set();
+    for (const list of memoGroups.values()) {
+      if (list.length < 2) continue;
+      list.sort((a, b) => {
+        if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+        return a.id - b.id;
+      });
+      for (const loser of list.slice(1)) {
+        removeMemos.add(loser.id);
+        markDeleted('memos', loser.id);
+      }
+    }
+    if (removeMemos.size) {
+      state.memos = state.memos.filter((memo) => !removeMemos.has(memo.id));
+    }
+  }
+
+  function dedupeCheckins() {
+    const byKey = new Map();
+    const keep = [];
+    for (const row of state.checkins) {
+      const key = `${row.taskId}:${row.date}`;
+      const previous = byKey.get(key);
+      if (!previous) {
+        byKey.set(key, row);
+        keep.push(row);
+        continue;
+      }
+      const rowTime = syncRecordTime('checkins', row);
+      const previousTime = syncRecordTime('checkins', previous);
+      const winner = rowTime > previousTime ? row : previous;
+      const loser = winner === row ? previous : row;
+      markDeleted('checkins', loser.id);
+      const index = keep.indexOf(loser);
+      if (index >= 0) keep[index] = winner;
+      byKey.set(key, winner);
+    }
+    state.checkins = keep;
+  }
+
+  function mergeSyncState(incoming) {
+    if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
+      throw httpError(400, '同步数据格式错误');
+    }
+    const snapshot =
+      incoming.snapshot && typeof incoming.snapshot === 'object' ? incoming.snapshot : incoming;
+    if (
+      !Array.isArray(snapshot.projects) &&
+      !Array.isArray(snapshot.tasks) &&
+      !Array.isArray(snapshot.memos) &&
+      !Array.isArray(snapshot.sessions)
+    ) {
+      throw httpError(400, '同步数据中没有可合并的记录');
+    }
+
+    ensureSyncMeta();
+    // 首次安装的设备遇到已有的云端同步文件时，整体采用云端数据，
+    // 避免本机示例项目被当成新记录合并进去。
+    if (state.sync.pristine) {
+      return adoptSyncState(incoming, 'remote');
+    }
+
+    const remoteDeleted = normalizeDeleted(incoming.deleted);
+    let added = 0;
+    let updated = 0;
+    let deleted = 0;
+
+    // 设置作为单条记录按 last-write-wins 合并；时间戳相同则用稳定 JSON 决胜。
+    const localSettingsTime = state.sync.settingsUpdatedAt || '';
+    const remoteSettingsTime =
+      typeof incoming.settingsUpdatedAt === 'string' ? incoming.settingsUpdatedAt : '';
+    if (remoteSettingsTime > localSettingsTime) {
+      state.settings = normalizeSettings(
+        snapshot.settings && typeof snapshot.settings === 'object' ? snapshot.settings : {},
+        SETTINGS_DEFAULTS
+      );
+      state.sync.settingsUpdatedAt = remoteSettingsTime;
+      updated += 1;
+    } else if (remoteSettingsTime && remoteSettingsTime === localSettingsTime) {
+      const localJson = stableStringify(state.settings);
+      const remoteJson = stableStringify(
+        normalizeSettings(
+          snapshot.settings && typeof snapshot.settings === 'object' ? snapshot.settings : {},
+          SETTINGS_DEFAULTS
+        )
+      );
+      if (remoteJson > localJson) {
+        state.settings = normalizeSettings(
+          snapshot.settings && typeof snapshot.settings === 'object' ? snapshot.settings : {},
+          SETTINGS_DEFAULTS
+        );
+        updated += 1;
+      }
+    }
+
+    for (const key of SYNC_COLLECTIONS) {
+      const localRows = state[key];
+      const remoteRows = Array.isArray(snapshot[key]) ? snapshot[key] : [];
+      const localMap = new Map();
+      for (const row of localRows) {
+        if (row && row.id != null) localMap.set(String(row.id), row);
+      }
+      const remoteMap = new Map();
+      for (const row of remoteRows) {
+        const normalized = normalizedSyncRecord(key, row);
+        if (normalized) remoteMap.set(String(normalized.id), normalized);
+      }
+      const localDeleted = state.sync.deleted[key] || {};
+      const deletedForCollection = remoteDeleted[key] || {};
+      const ids = new Set([
+        ...localMap.keys(),
+        ...remoteMap.keys(),
+        ...Object.keys(localDeleted),
+        ...Object.keys(deletedForCollection),
+      ]);
+      const nextRows = [];
+      const nextDeleted = { ...localDeleted };
+
+      for (const id of ids) {
+        const localRow = localMap.get(id);
+        const remoteRow = remoteMap.get(id);
+        const localRemovedAt = localDeleted[id] || '';
+        const remoteRemovedAt = deletedForCollection[id] || '';
+        const localTime = [syncRecordTime(key, localRow), localRemovedAt].sort().pop() || '';
+        const remoteTime = [syncRecordTime(key, remoteRow), remoteRemovedAt].sort().pop() || '';
+
+        let remoteWins;
+        if (localTime !== remoteTime) {
+          remoteWins = remoteTime > localTime;
+        } else if (Boolean(localRemovedAt) !== Boolean(remoteRemovedAt)) {
+          // 同一时间戳下删除优先，保证两边最终收敛到同一结果。
+          remoteWins = Boolean(remoteRemovedAt);
+        } else if (localRow && remoteRow) {
+          remoteWins = stableStringify(remoteRow) > stableStringify(localRow);
+        } else if (localRow || remoteRow) {
+          remoteWins = Boolean(remoteRow);
+        } else {
+          remoteWins = remoteRemovedAt > localRemovedAt;
+        }
+
+        if (remoteWins) {
+          if (remoteRow) {
+            nextRows.push(remoteRow);
+            delete nextDeleted[id];
+            if (localRow) {
+              if (stableStringify(localRow) !== stableStringify(remoteRow)) updated += 1;
+            } else {
+              added += 1;
+            }
+          } else if (remoteRemovedAt) {
+            nextDeleted[id] = remoteRemovedAt;
+            if (localRow) deleted += 1;
+          }
+        } else if (localRow) {
+          nextRows.push(localRow);
+          delete nextDeleted[id];
+        } else if (localRemovedAt) {
+          nextDeleted[id] = localRemovedAt;
+          if (remoteRow) deleted += 1;
+        }
+      }
+
+      state[key] = nextRows;
+      state.sync.deleted[key] = nextDeleted;
+    }
+
+    cleanupSyncRelations(true);
+    dedupeSeedRecords();
+    dedupeCheckins();
+    pruneDeleted();
+    state.sync.pristine = false;
+    persist();
+
+    return {
+      ok: true,
+      adopted: false,
+      changed: added + updated + deleted > 0,
+      added,
+      updated,
+      deleted,
+      tombstones: deletedCount(state.sync.deleted),
+      counts: syncCounts(),
+    };
   }
 
   /* ------------------------------------------------------------------------ */
@@ -2437,6 +3187,15 @@ export function createLocalApi({
       }
       if (r.length === 3 && s3 === 'read' && m === 'POST') return ok(readNotification(s2));
       if (r.length === 2 && m === 'DELETE') return ok(deleteNotification(s2));
+      return notFound();
+    }
+
+    if (a === 'sync') {
+      if (r.length === 2 && s2 === 'export' && m === 'GET') return ok(exportSyncState());
+      if (r.length === 2 && s2 === 'merge' && m === 'POST') {
+        const incoming = b && typeof b === 'object' && b.state && typeof b.state === 'object' ? b.state : b;
+        return ok(mergeSyncState(incoming));
+      }
       return notFound();
     }
 

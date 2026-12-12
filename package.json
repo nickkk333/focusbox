@@ -1,7 +1,10 @@
 {
   "name": "focusbox",
-  "version": "1.6.2",
+  "version": "1.7.0",
   "private": true,
   "description": "专注盒子 —— Android 离线的随记、番茄钟与任务管理应用",
-  "type": "module"
+  "type": "module",
+  "scripts": {
+    "desktop": "node desktop/server.mjs"
+  }
 }

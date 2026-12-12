@@ -8,6 +8,7 @@ import { esc, todayStr, tzOffset, formatFocus } from './utils.js';
 import { startRouter } from './router.js';
 import { render as renderLogin } from './views/login.js';
 import { initNotifications, configureNotifications } from './notifications.js';
+import { initSync } from './sync.js';
 
 const NAV_SECTIONS = [
   {
@@ -88,7 +89,7 @@ function shellHtml() {
           <div class="mini-timer" id="mini-timer" hidden></div>
           ${authState.enabled ? `<button type="button" class="btn btn-ghost btn-block logout-btn" id="logout-btn">${icon('logout', 16)}退出登录</button>` : ''}
           <div class="sidebar-meta">
-            <span>v1.6.2</span>
+            <span>v1.7.0</span>
             <span class="dot-sep">·</span>
             <span>离线</span>
           </div>
@@ -271,6 +272,7 @@ async function boot() {
   subscribeTimer(renderMiniTimer);
   configureNotifications(settings);
   initNotifications();
+  initSync();
   loadBadges();
   startRouter();
 

@@ -32,6 +32,14 @@ async function request(method, path, body) {
   if (!response.ok) {
     throw new Error(data?.error || `请求失败（${response.status}）`);
   }
+  // 本地写入成功后通知跨设备同步；同步合并本身与提醒计划不触发循环。
+  if (
+    method !== 'GET' &&
+    !path.startsWith('/api/sync/') &&
+    !path.startsWith('/api/notifications/')
+  ) {
+    bus.emit('data-changed', { method, path });
+  }
   return data;
 }
 

@@ -2417,8 +2417,18 @@ body.memo-gallery-open {
 
 .backup-status.error,
 .backup-empty.error,
-#webdav-status.error {
+#webdav-status.error,
+#sync-status.error {
   color: var(--danger);
+}
+
+.sync-block .sync-switch {
+  flex: none;
+  padding: 6px 0;
+}
+
+.sync-block .data-action-row p {
+  word-break: break-word;
 }
 
 .backup-url-field {

@@ -2,7 +2,7 @@
 
 一个把 **随记**、**番茄钟** 与 **任务清单** 放在一起的 Android 离线效率工具，参考了 [Pomotroid](https://github.com/Splode/pomotroid)、[Memos](https://github.com/usememos/memos) 与 [Super Productivity](https://github.com/super-productivity/super-productivity) 的核心体验。
 
-应用只运行在手机上，不需要服务器、不需要登录，也不会自动上传数据。任务、随记、番茄钟、统计、提醒与设置都保存在本机；需要异地保存时，可以在设置里手动通过 WebDAV 按月份备份到网盘或 NAS。
+Android 应用完全离线，不需要服务器、不需要登录，也不会默认上传数据。任务、随记、番茄钟、统计、提醒与设置都保存在本机；需要异地保存时，可以在设置里手动通过 WebDAV 按月份备份到网盘或 NAS。仓库另外附带一个可选的桌面版：在电脑上运行本地 Node 服务，用浏览器打开同一套界面，并通过同一个 WebDAV 目录与手机增量同步。
 
 ![专注盒子界面预览](docs/screenshot.png)
 
@@ -13,7 +13,7 @@
 最新安装包：
 
 ```text
-release/focusbox-android-1.6.2.apk
+release/focusbox-android-1.7.0.apk
 ```
 
 把 APK 传到手机安装，允许「安装未知来源应用」即可。应用最低支持 Android 7.0（API 24）。
@@ -78,12 +78,49 @@ release/focusbox-android-1.6.2.apk
 - 主题：浅色 / 深色 / 跟随系统
 - 番茄钟参数、系统通知开关与提醒设置
 - WebDAV 网盘备份与按月恢复
+- 可选的跨设备自动同步：手机与电脑通过同一个 WebDAV 目录同步全部记录与附件
 - 按月删除本机随记及其附件
 - 一键恢复初始示例数据
 
+## 电脑浏览器与跨设备同步
+
+仓库自带一个不依赖额外 npm 包的桌面服务 `desktop/server.mjs`。它做两件事：
+
+1. 在电脑上提供与 APK 相同的网页界面，数据保存在 `data/focusbox-desktop-data.json`；
+2. 提供同源 WebDAV 代理，让浏览器可以访问你的网盘，并与手机同步。
+
+运行（需要 Node 18+）：
+
+```powershell
+npm run desktop
+# 或
+node desktop/server.mjs --port 8130 --host 127.0.0.1
+```
+
+然后打开终端提示的地址（默认 `http://127.0.0.1:8130`）。第一次使用时：
+
+1. 在「设置 → 网盘备份」填写与手机相同的 WebDAV 地址、账号、密码和备份目录；
+2. 点击「测试连接」；
+3. 打开「自动同步」，再点击「立即同步」。
+
+手机和电脑会共用 `<备份目录>/sync/`：
+
+```text
+<备份目录>/sync/state.json          文本记录、设置、删除标记与设备信息
+<备份目录>/sync/media/<附件ID>      原始附件文件，按需上传 / 下载
+```
+
+同步规则：
+
+- 按记录 ID 合并，同一条记录以 `updatedAt` 较新的版本为准；删除会在其他设备同步删除。
+- 两台设备同时修改同一条记录时采用最后修改时间；时间戳相同则用固定规则决胜，避免反复覆盖。
+- 附件只在需要时传输，始终保存原始文件；电脑端首次同步会从网盘下载手机上的附件。
+- 自动同步会在应用启动、回到前台和本地写入后触发，并每 2 分钟检查一次。手机端不要求常驻。
+- 电脑端默认只监听 `127.0.0.1`，不会暴露到局域网。若确实需要从其他电脑访问，可加 `--host 0.0.0.0`，并自行确保网络与访问安全。
+
 ## 网盘备份（WebDAV）
 
-备份完全手动触发，不会在后台自动同步。
+月度备份仍然完全手动触发；跨设备同步是独立的可选功能，两者互不影响。
 
 云端目录结构：
 
@@ -123,15 +160,17 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 powershell -ExecutionPolicy Bypass -File scripts\publish-release.ps1
 ```
 
-发布脚本会读取 `AndroidManifest.xml` 中的版本号，创建 `v1.6.2` 形式的 Release，并上传 APK 与 SHA-256 校验文件；如果存在 `scripts/release-notes-v1.6.2.md`，会自动作为 Release 说明。请务必使用仓库内的 `android/keystore/focusbox.jks` 签名，否则系统会拒绝覆盖安装。
+发布脚本会读取 `AndroidManifest.xml` 中的版本号，创建 `v1.7.0` 形式的 Release，并上传 APK 与 SHA-256 校验文件；如果存在 `scripts/release-notes-v1.7.0.md`，会自动作为 Release 说明。请务必使用仓库内的 `android/keystore/focusbox.jks` 签名，否则系统会拒绝覆盖安装。
 
 应用内更新只接受 `https://github.com/...` 的 APK 地址，并在安装前用 `PackageManager` 校验包名与版本号；不会自动静默安装，仍由用户在系统安装器中确认。
 
 ## 数据保存位置
 
-- 文字数据与设置：WebView `localStorage` 中的 `focusbox.local.v2`。
-- 图片、视频、录音与文件附件：WebView IndexedDB 的 `focusbox-media / files`。
-- WebDAV 配置：`localStorage` 中的 `focusbox.backup.webdav.v1`。
+- 文字数据与设置（Android）：WebView `localStorage` 中的 `focusbox.local.v2`。
+- 图片、视频、录音与文件附件（Android）：WebView IndexedDB 的 `focusbox-media / files`。
+- 文字数据与设置（桌面）：`data/focusbox-desktop-data.json`。
+- 桌面浏览器附件：浏览器 IndexedDB 的 `focusbox-media / files`。
+- WebDAV 配置：`localStorage` 中的 `focusbox.backup.webdav.v1`；同步开关与上次同步状态也保存在本机。
 - 系统提醒计划：原生 `SharedPreferences` 中的 `focusbox.reminders`，只保存未来几天的提醒时间与文案。
 - 应用声明 `android:allowBackup="false"`，系统云备份不会带走本机数据。卸载应用会删除全部本地数据，请先备份到网盘。
 
@@ -146,8 +185,8 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 输出：
 
 ```text
-release/focusbox-android-1.6.2.apk
-release/focusbox-android-1.6.2.apk.sha256
+release/focusbox-android-1.7.0.apk
+release/focusbox-android-1.7.0.apk.sha256
 ```
 
 构建时会：
@@ -162,7 +201,8 @@ release/focusbox-android-1.6.2.apk.sha256
 ## 目录结构
 
 ```text
-public/                 APK 内置的界面源码
+public/                 APK 与桌面版共用的界面源码
+desktop/                电脑浏览器使用的本地 Node 服务
 android/                Android 工程、原生桥接与构建脚本
 android/assets/bridge/  离线 API（local-api.js）与原生桥接层
 docs/                   截图

@@ -11,6 +11,7 @@
 - 设置中可从 GitHub Releases 检查、下载并覆盖安装新版本，不需要手动传 APK。
 - 文字数据保存在 WebView `localStorage`，附件保存在 IndexedDB。录音首次使用时会请求 `RECORD_AUDIO` 权限。
 - 通过 WebDAV 手动按月份备份到网盘或 NAS，不再提供 JSON 导出 / 导入界面。
+- 可选的跨设备同步：与桌面版共用 `<备份目录>/sync/state.json` 和 `sync/media/`，按记录增量合并，支持删除同步与附件按需传输。开启后不会影响手动月度备份。
 - 卸载应用会删除本机数据，请先在设置中备份到网盘。
 
 ## 构建
@@ -24,8 +25,8 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 输出：
 
 ```text
-release/focusbox-android-1.6.2.apk
-release/focusbox-android-1.6.2.apk.sha256
+release/focusbox-android-1.7.0.apk
+release/focusbox-android-1.7.0.apk.sha256
 ```
 
 脚本会自动使用 `.tools/jdk` 与 `.tools/android-sdk`，也支持通过 `JAVA_HOME`、`ANDROID_SDK_ROOT` 指定。签名沿用仓库内的 `keystore/focusbox.jks`，因此可以覆盖安装旧版本。
@@ -57,6 +58,19 @@ release/focusbox-android-1.6.2.apk.sha256
 - 「删除本机某月」只删除该月随记与对应附件，任务、项目和统计不受影响。
 - WebDAV 账号密码只保存在本机，不会写进备份文件。
 - 「备份目录」相对 WebDAV 地址且必须可写；根目录只读的 NAS 需要把地址填到共享目录，或把目录写成 `共享目录/FocusBox`。「测试连接」会一并验证目录是否可用。
+
+## 跨设备同步实现
+
+```text
+<备份目录>/sync/state.json
+<备份目录>/sync/media/<附件ID>
+```
+
+- `local-api.js` 新增 `GET /api/sync/export` 与 `POST /api/sync/merge`，负责导出本机记录、墓碑和设置时间戳，以及按记录合并远端状态。
+- 新记录使用「设备命名空间 + 本机序号」的数字 ID，避免手机和电脑各自自增时产生相同 ID；升级前的旧 ID 保持不变。
+- 删除操作会写入墓碑，并保留 180 天，避免删除后又被另一台设备的旧记录恢复。
+- 附件复用 WebDAV 原生分块上传与下载，仍按原始文件保存。
+- 同步在页面层（`public/js/sync.js`）调度；APK 内通过 `FocusBoxNative.webdavRequest` 访问网盘，不经过桌面代理。
 
 ## 原生实现说明
 
