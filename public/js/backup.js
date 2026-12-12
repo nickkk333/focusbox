@@ -8,7 +8,7 @@
 
    - 每月一个文件夹，同月再次备份会覆盖该月的 records.json 与媒体文件。
    - 备份包含全部项目、任务、子任务、打卡、时间记录、随记、附件元数据与设置。
-   - 图片 / 视频单独上传，避免把大文件塞进 JSON。
+   - 图片 / 视频 / 录音 / 文件等附件单独上传，避免把大文件塞进 JSON。
    - 恢复按记录 ID + 原始时间戳合并，不删除手机上的新数据，也不会重复。
    - 在 APK 中通过原生 HttpURLConnection 访问 WebDAV，绕过 WebView 的跨域限制；
      桌面浏览器调试时退回 fetch（需要服务端允许跨域）。
@@ -396,11 +396,22 @@ function collectAttachments(snapshot) {
     for (const attachment of Array.isArray(memo?.attachments) ? memo.attachments : []) {
       const id = String(attachment?.id || '').trim();
       if (!id || map.has(id)) continue;
+      const kind = ['image', 'video', 'audio', 'file'].includes(attachment.kind)
+        ? attachment.kind
+        : 'file';
+      const fallbackMime =
+        kind === 'video'
+          ? 'video/mp4'
+          : kind === 'audio'
+            ? 'audio/mp4'
+            : kind === 'image'
+              ? 'image/jpeg'
+              : 'application/octet-stream';
       map.set(id, {
         id,
-        kind: attachment.kind === 'video' ? 'video' : 'image',
+        kind,
         name: String(attachment.name || ''),
-        mime: String(attachment.mime || (attachment.kind === 'video' ? 'video/mp4' : 'image/jpeg')),
+        mime: String(attachment.mime || fallbackMime),
         size: Number(attachment.size) || 0,
         width: attachment.width ?? null,
         height: attachment.height ?? null,
@@ -548,7 +559,7 @@ export async function backupCurrentMonth(config, onProgress) {
       phase: 'media',
       current: index + 1,
       total: attachments.length,
-      message: `正在上传媒体 ${index + 1}/${attachments.length}`,
+      message: `正在上传附件 ${index + 1}/${attachments.length}`,
     });
     await uploadBlob(
       normalized,
@@ -561,7 +572,7 @@ export async function backupCurrentMonth(config, onProgress) {
           current: index + 1,
           total: attachments.length,
           percent: total ? Math.round((done / total) * 100) : 100,
-          message: `正在上传媒体 ${index + 1}/${attachments.length}`,
+          message: `正在上传附件 ${index + 1}/${attachments.length}`,
         });
       }
     );
@@ -641,12 +652,20 @@ export async function restoreCloudMonth(config, month, onProgress) {
       phase: 'media',
       current: index + 1,
       total: media.length,
-      message: `正在恢复媒体 ${index + 1}/${media.length}`,
+      message: `正在恢复附件 ${index + 1}/${media.length}`,
     });
+    const fallbackMime =
+      item?.kind === 'video'
+        ? 'video/mp4'
+        : item?.kind === 'audio'
+          ? 'audio/mp4'
+          : item?.kind === 'image'
+            ? 'image/jpeg'
+            : 'application/octet-stream';
     const blob = await downloadToBlob(
       normalized,
       `${monthDir}/media/${encodeURIComponent(id)}`,
-      String(item?.mime || (item?.kind === 'video' ? 'video/mp4' : 'image/jpeg'))
+      String(item?.mime || fallbackMime)
     );
     if (!blob) {
       missingMedia += 1;

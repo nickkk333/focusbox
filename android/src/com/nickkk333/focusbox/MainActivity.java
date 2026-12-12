@@ -21,6 +21,7 @@ import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -89,6 +90,8 @@ public class MainActivity extends Activity {
     private static final int REQUEST_CAPTURE_IMAGE = 1003;
     private static final int REQUEST_CAPTURE_VIDEO = 1004;
     private static final int REQUEST_NOTIFICATIONS = 1005;
+    private static final int REQUEST_AUDIO_PERMISSION = 1006;
+    private static final int REQUEST_SAVE_EXPORT = 1007;
     private static final String PREFS = "focusbox.prefs";
     private static final String PREF_NOTIFICATION_ASKED = "notification_permission_asked";
     private static final int MENU_REFRESH = 1;
@@ -97,7 +100,7 @@ public class MainActivity extends Activity {
     private static final int WEBDAV_DEFAULT_READ_TIMEOUT = 180000;
     private static final int WEBDAV_TEXT_LIMIT = 4 * 1024 * 1024;
     private static final int MAX_REDIRECTS = 5;
-    private static final String USER_AGENT = "FocusBoxAndroid/1.6.1";
+    private static final String USER_AGENT = "FocusBoxAndroid/1.6.2";
 
     // 仅本地调试时改为 true，正式 APK 保持 false。
     private static final boolean WEBVIEW_DEBUG = false;
@@ -113,6 +116,11 @@ public class MainActivity extends Activity {
     private String captureKind;
     private String pendingLink;
     private boolean updateDownloading = false;
+    private PermissionRequest pendingAudioPermissionRequest;
+    private String pendingSaveExportPath;
+    private String pendingSaveExportMime;
+    private long exportSeq = 0;
+    private final Map<String, ExportTask> exportTasks = new ConcurrentHashMap<>();
     private final Map<String, WebdavUpload> webdavUploads = new ConcurrentHashMap<>();
 
     @Override
@@ -121,6 +129,7 @@ public class MainActivity extends Activity {
         WebView.setWebContentsDebuggingEnabled(WEBVIEW_DEBUG);
         Reminders.ensureChannel(this);
         Reminders.reschedule(this);
+        cleanupExportCache();
         pendingLink = linkFromIntent(getIntent());
         showWebScreen();
     }
@@ -183,7 +192,7 @@ public class MainActivity extends Activity {
         // 首页由 assets 动态生成，配置变更后必须拿到新版本
         settings.setCacheMode(WebSettings.LOAD_NO_CACHE);
         settings.setMediaPlaybackRequiresUserGesture(true);
-        settings.setUserAgentString(settings.getUserAgentString() + " FocusBoxAndroid/1.6.1");
+        settings.setUserAgentString(settings.getUserAgentString() + " FocusBoxAndroid/1.6.2");
 
         webView.setBackgroundColor(Color.WHITE);
         webView.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
@@ -273,6 +282,49 @@ public class MainActivity extends Activity {
                     Toast.makeText(MainActivity.this,
                             "无法打开文件选择器", Toast.LENGTH_SHORT).show();
                     return false;
+                }
+            }
+
+            @Override
+            public void onPermissionRequest(final PermissionRequest request) {
+                final String[] resources = request.getResources();
+                boolean wantsAudio = false;
+                for (String resource : resources) {
+                    if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
+                        wantsAudio = true;
+                        break;
+                    }
+                }
+                if (!wantsAudio) {
+                    request.deny();
+                    return;
+                }
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                                == PackageManager.PERMISSION_GRANTED) {
+                            request.grant(resources);
+                            return;
+                        }
+                        if (pendingAudioPermissionRequest != null
+                                && pendingAudioPermissionRequest != request) {
+                            try {
+                                pendingAudioPermissionRequest.deny();
+                            } catch (Exception ignored) {
+                            }
+                        }
+                        pendingAudioPermissionRequest = request;
+                        requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO},
+                                REQUEST_AUDIO_PERMISSION);
+                    }
+                });
+            }
+
+            @Override
+            public void onPermissionRequestCanceled(PermissionRequest request) {
+                if (pendingAudioPermissionRequest == request) {
+                    pendingAudioPermissionRequest = null;
                 }
             }
         });
@@ -588,6 +640,100 @@ public class MainActivity extends Activity {
             }).start();
         }
 
+        /* ---------------- 附件打开 / 保存到手机 ---------------- */
+
+        @JavascriptInterface
+        public String exportFileBegin(String name, String mime) {
+            try {
+                String displayName = sanitizeExportName(name);
+                String type = normalizeMime(mime);
+                String extension = extensionOf(displayName);
+                if (extension.isEmpty()) {
+                    String guessed = android.webkit.MimeTypeMap.getSingleton()
+                            .getExtensionFromMimeType(type);
+                    if (guessed != null) extension = guessed;
+                }
+                String token = "ex" + System.currentTimeMillis() + "_" + (++exportSeq);
+                String tempName = "exp_" + System.currentTimeMillis() + "_" + exportSeq
+                        + (extension.isEmpty() ? "" : "." + extension);
+                File dir = CaptureFileProvider.captureDir(MainActivity.this);
+                File file = new File(dir, tempName);
+                ExportTask task = new ExportTask();
+                task.file = file;
+                task.displayName = displayName;
+                task.mime = type;
+                task.out = new BufferedOutputStream(new FileOutputStream(file, false), 16384);
+                exportTasks.put(token, task);
+                JSONObject result = new JSONObject();
+                result.put("ok", true);
+                result.put("token", token);
+                return result.toString();
+            } catch (Exception error) {
+                return exportErrorResult(error);
+            }
+        }
+
+        @JavascriptInterface
+        public String exportFileWrite(String token, String base64) {
+            try {
+                if (token == null) throw new IOException("导出任务不存在");
+                ExportTask task = exportTasks.get(token);
+                if (task == null || task.finished) throw new IOException("导出任务不存在");
+                byte[] bytes = Base64.decode(base64 == null ? "" : base64, Base64.DEFAULT);
+                synchronized (task) {
+                    task.out.write(bytes);
+                    task.written += bytes.length;
+                }
+                return okResult();
+            } catch (Exception error) {
+                return exportErrorResult(error);
+            }
+        }
+
+        @JavascriptInterface
+        public String exportFileEnd(String token, String action) {
+            if (token == null) return exportErrorResult(new IOException("导出任务不存在"));
+            ExportTask task = exportTasks.remove(token);
+            if (task == null) return exportErrorResult(new IOException("导出任务不存在"));
+            try {
+                synchronized (task) {
+                    task.out.flush();
+                    task.out.close();
+                    task.finished = true;
+                }
+                if (!task.file.isFile() || task.file.length() == 0) {
+                    //noinspection ResultOfMethodCallIgnored
+                    task.file.delete();
+                    throw new IOException("文件内容为空");
+                }
+                if ("open".equals(action)) openExportedFile(task);
+                else startExportSave(task);
+                return okResult();
+            } catch (Exception error) {
+                //noinspection ResultOfMethodCallIgnored
+                task.file.delete();
+                return exportErrorResult(error);
+            }
+        }
+
+        @JavascriptInterface
+        public void exportFileAbort(String token) {
+            if (token == null) return;
+            ExportTask task = exportTasks.remove(token);
+            if (task == null) return;
+            try {
+                synchronized (task) {
+                    if (!task.finished) {
+                        task.out.close();
+                        task.finished = true;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            //noinspection ResultOfMethodCallIgnored
+            task.file.delete();
+        }
+
         /* ---------------- 系统通知与定时提醒 ---------------- */
 
         @JavascriptInterface
@@ -705,6 +851,132 @@ public class MainActivity extends Activity {
         }
     }
 
+    private String sanitizeExportName(String name) {
+        String text = name == null ? "" : name
+                .replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_")
+                .trim();
+        if (text.isEmpty()) text = "文件";
+        if (text.length() > 100) {
+            int dot = text.lastIndexOf('.');
+            String extension = dot > 0 && text.length() - dot <= 16
+                    ? text.substring(dot) : "";
+            text = text.substring(0, 100 - extension.length()) + extension;
+        }
+        return text;
+    }
+
+    private String normalizeMime(String mime) {
+        String type = mime == null ? "" : mime.trim().toLowerCase(Locale.ROOT);
+        if (type.isEmpty() || !type.matches("[a-z0-9.+-]+/[a-z0-9.+-]+")) {
+            return "application/octet-stream";
+        }
+        return type;
+    }
+
+    private String extensionOf(String name) {
+        int dot = name == null ? -1 : name.lastIndexOf('.');
+        if (dot < 0 || dot == name.length() - 1) return "";
+        return name.substring(dot + 1).replaceAll("[^A-Za-z0-9]", "").toLowerCase(Locale.ROOT);
+    }
+
+    private String exportErrorResult(Exception error) {
+        try {
+            JSONObject result = new JSONObject();
+            result.put("ok", false);
+            result.put("error", error == null || error.getMessage() == null
+                    ? "文件操作失败" : error.getMessage());
+            return result.toString();
+        } catch (JSONException ignored) {
+            return "{\"ok\":false,\"error\":\"文件操作失败\"}";
+        }
+    }
+
+    private void startExportSave(final ExportTask task) {
+        pendingSaveExportPath = task.file.getAbsolutePath();
+        pendingSaveExportMime = task.mime;
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                intent.addCategory(Intent.CATEGORY_OPENABLE);
+                intent.setType(task.mime);
+                intent.putExtra(Intent.EXTRA_TITLE, task.displayName);
+                try {
+                    startActivityForResult(intent, REQUEST_SAVE_EXPORT);
+                } catch (Exception error) {
+                    pendingSaveExportPath = null;
+                    pendingSaveExportMime = null;
+                    //noinspection ResultOfMethodCallIgnored
+                    task.file.delete();
+                    Toast.makeText(MainActivity.this,
+                            "没有可用的文件保存器", Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+    }
+
+    private void openExportedFile(final ExportTask task) {
+        runOnUiThread(new Runnable() {
+            @Override
+            public void run() {
+                Uri uri = CaptureFileProvider.uriFor(task.file.getName());
+                Intent intent = new Intent(Intent.ACTION_VIEW);
+                intent.setDataAndType(uri, task.mime);
+                intent.setClipData(android.content.ClipData.newRawUri(task.displayName, uri));
+                intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_ACTIVITY_NEW_TASK);
+                try {
+                    startActivity(intent);
+                } catch (ActivityNotFoundException error) {
+                    Toast.makeText(MainActivity.this,
+                            "没有可打开该文件的应用，请改用「保存到手机」",
+                            Toast.LENGTH_LONG).show();
+                }
+            }
+        });
+    }
+
+    private void cleanupExportCache() {
+        try {
+            File dir = CaptureFileProvider.captureDir(this);
+            File[] files = dir.listFiles();
+            if (files == null) return;
+            long cutoff = System.currentTimeMillis() - 3L * 24 * 60 * 60 * 1000;
+            for (File file : files) {
+                if (file.getName().startsWith("exp_") && file.lastModified() < cutoff) {
+                    //noinspection ResultOfMethodCallIgnored
+                    file.delete();
+                }
+            }
+        } catch (Exception ignored) {
+        }
+    }
+
+    private boolean copyFileToUri(File source, Uri target) {
+        InputStream input = null;
+        OutputStream output = null;
+        try {
+            input = new FileInputStream(source);
+            output = getContentResolver().openOutputStream(target);
+            if (output == null) return false;
+            byte[] buffer = new byte[16384];
+            int read;
+            while ((read = input.read(buffer)) != -1) output.write(buffer, 0, read);
+            output.flush();
+            return true;
+        } catch (Exception error) {
+            Log.w("FocusBoxAndroid", "save export failed", error);
+            return false;
+        } finally {
+            if (input != null) {
+                try { input.close(); } catch (Exception ignored) { }
+            }
+            if (output != null) {
+                try { output.close(); } catch (Exception ignored) { }
+            }
+        }
+    }
+
     private void startCapture(String kind) {
         if (webView == null) return;
         if (captureFileName != null) {
@@ -729,7 +1001,8 @@ public class MainActivity extends Activity {
         Intent intent = new Intent(video ? MediaStore.ACTION_VIDEO_CAPTURE : MediaStore.ACTION_IMAGE_CAPTURE);
         intent.putExtra(MediaStore.EXTRA_OUTPUT, uri);
         if (video) {
-            intent.putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 0);
+            // 1 = 最高画质；之前使用 0 会让系统录像界面输出低清视频。
+            intent.putExtra(MediaStore.EXTRA_VIDEO_QUALITY, 1);
             intent.putExtra(MediaStore.EXTRA_SIZE_LIMIT, MAX_CAPTURE_BYTES);
         }
         int flags = Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION;
@@ -808,6 +1081,15 @@ public class MainActivity extends Activity {
         BufferedInputStream in;
         long expected;
         long written;
+    }
+
+    private static class ExportTask {
+        File file;
+        String displayName;
+        String mime;
+        BufferedOutputStream out;
+        long written;
+        boolean finished;
     }
 
     private String executeWebdavRequest(String optionsJson) {
@@ -1395,6 +1677,16 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int requestCode, String[] permissions,
                                            int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQUEST_AUDIO_PERMISSION) {
+            PermissionRequest request = pendingAudioPermissionRequest;
+            pendingAudioPermissionRequest = null;
+            if (request == null) return;
+            boolean granted = grantResults.length > 0
+                    && grantResults[0] == PackageManager.PERMISSION_GRANTED;
+            if (granted) request.grant(request.getResources());
+            else request.deny();
+            return;
+        }
         if (requestCode != REQUEST_NOTIFICATIONS) return;
         boolean granted = grantResults.length > 0
                 && grantResults[0] == PackageManager.PERMISSION_GRANTED;
@@ -1404,6 +1696,23 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode == REQUEST_SAVE_EXPORT) {
+            String path = pendingSaveExportPath;
+            pendingSaveExportPath = null;
+            pendingSaveExportMime = null;
+            if (path == null) return;
+            File file = new File(path);
+            boolean saved = false;
+            if (resultCode == RESULT_OK && data != null && data.getData() != null) {
+                saved = copyFileToUri(file, data.getData());
+            }
+            //noinspection ResultOfMethodCallIgnored
+            file.delete();
+            Toast.makeText(this, saved ? "文件已保存到手机" : "已取消保存",
+                    Toast.LENGTH_SHORT).show();
+            return;
+        }
 
         if (requestCode == REQUEST_FILE_CHOOSER) {
             if (filePathCallback == null) return;
@@ -1500,6 +1809,27 @@ public class MainActivity extends Activity {
             filePathCallback.onReceiveValue(null);
             filePathCallback = null;
         }
+        if (pendingAudioPermissionRequest != null) {
+            try {
+                pendingAudioPermissionRequest.deny();
+            } catch (Exception ignored) {
+            }
+            pendingAudioPermissionRequest = null;
+        }
+        for (ExportTask task : exportTasks.values()) {
+            try {
+                synchronized (task) {
+                    if (!task.finished) {
+                        task.out.close();
+                        task.finished = true;
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+            //noinspection ResultOfMethodCallIgnored
+            task.file.delete();
+        }
+        exportTasks.clear();
         destroyWebView();
         super.onDestroy();
     }

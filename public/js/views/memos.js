@@ -7,12 +7,19 @@ import { esc, formatDateCN, formatDateTime, relativeTime, todayStr, debounce } f
 import {
   prepareAttachment,
   attachmentMeta,
+  attachmentKindLabel,
+  formatFileSize,
   putMedia,
+  getMediaBlob,
   getMediaUrl,
   getVideoPoster,
   deleteMedia,
   deleteMediaMany,
   formatMediaDuration,
+  canRecordAudio,
+  startAudioRecording,
+  recordingFileName,
+  exportBlob,
 } from '../media.js';
 
 const memoFilters = {
@@ -27,7 +34,7 @@ const calendarState = {
 };
 
 const WEEKDAY_LABELS = ['一', '二', '三', '四', '五', '六', '日'];
-const MAX_ATTACHMENTS = 9;
+const MAX_ATTACHMENTS = 12;
 
 let lightboxEl = null;
 let lightboxKeyHandler = null;
@@ -91,6 +98,10 @@ function filteredMemos() {
   return memos;
 }
 
+function attachmentLabel(attachment) {
+  return attachment.name || attachmentKindLabel(attachment.kind);
+}
+
 function memoMediaHtml(memo) {
   const attachments = Array.isArray(memo.attachments) ? memo.attachments : [];
   if (!attachments.length) return '';
@@ -98,7 +109,7 @@ function memoMediaHtml(memo) {
     <div class="memo-media">
       ${attachments
         .map((attachment) => {
-          const name = esc(attachment.name || (attachment.kind === 'video' ? '视频' : '图片'));
+          const name = esc(attachmentLabel(attachment));
           if (attachment.kind === 'video') {
             return `
               <button type="button" class="memo-media-item memo-media-video" data-preview-media="${esc(attachment.id)}" title="播放 ${name}">
@@ -106,6 +117,28 @@ function memoMediaHtml(memo) {
                 <span class="memo-media-play" aria-hidden="true">${icon('play', 20)}</span>
                 <span class="memo-media-fallback">${icon('video', 20)}视频封面加载中…</span>
                 ${attachment.duration ? `<span class="memo-media-duration">${formatMediaDuration(attachment.duration)}</span>` : ''}
+              </button>`;
+          }
+          if (attachment.kind === 'audio') {
+            return `
+              <button type="button" class="memo-media-item memo-media-audio" data-preview-media="${esc(attachment.id)}" title="播放 ${name}">
+                <span class="memo-media-icon">${icon('mic', 22)}</span>
+                <span class="memo-media-info">
+                  <strong>${name}</strong>
+                  <span>${attachment.duration ? formatMediaDuration(attachment.duration) : '录音'} · 点击播放</span>
+                </span>
+                <span class="memo-media-play" aria-hidden="true">${icon('play', 18)}</span>
+              </button>`;
+          }
+          if (attachment.kind === 'file') {
+            return `
+              <button type="button" class="memo-media-item memo-media-file" data-preview-media="${esc(attachment.id)}" title="查看 ${name}">
+                <span class="memo-media-icon">${icon('file', 22)}</span>
+                <span class="memo-media-info">
+                  <strong>${name}</strong>
+                  <span>${formatFileSize(attachment.size)} · ${esc(attachment.mime || '文件')}</span>
+                </span>
+                <span class="memo-media-file-open">${icon('download', 16)}</span>
               </button>`;
           }
           return `
@@ -133,7 +166,7 @@ function memoCardHtml(memo) {
             <button type="button" class="btn btn-icon btn-ghost" data-action="pin" title="${memo.pinned ? '取消置顶' : '置顶'}">${icon('pin', 15)}</button>
             ${
               mediaCount
-                ? `<button type="button" class="btn btn-icon btn-ghost" data-action="gallery" title="全部图片和视频（${mediaCount}）">${icon('gallery', 15)}</button>`
+                ? `<button type="button" class="btn btn-icon btn-ghost" data-action="gallery" title="全部附件（${mediaCount}）">${icon('gallery', 15)}</button>`
                 : ''
             }
             <button type="button" class="btn btn-icon btn-ghost" data-action="edit" title="编辑">${icon('edit', 15)}</button>
@@ -224,46 +257,89 @@ function closeLightbox() {
     lightboxKeyHandler = null;
   }
   if (!lightboxEl) return;
-  const video = lightboxEl.querySelector('video');
-  if (video) {
+  lightboxEl.querySelectorAll('video, audio').forEach((node) => {
     try {
-      video.pause();
-      video.removeAttribute('src');
+      node.pause();
+      node.removeAttribute('src');
     } catch (_) {
       /* 忽略停止播放失败 */
     }
-  }
+  });
   lightboxEl.remove();
   lightboxEl = null;
   document.body.classList.remove('lightbox-open');
 }
 
-function openLightbox(url, kind, name) {
+function openLightbox(url, kind, name, attachment = null) {
   if (!url) return;
   closeLightbox();
   const overlay = document.createElement('div');
   overlay.className = 'memo-lightbox';
   if (kind === 'video') overlay.classList.add('memo-lightbox-video-mode');
+  else if (kind === 'audio') overlay.classList.add('memo-lightbox-audio-mode');
+  else if (kind === 'file') overlay.classList.add('memo-lightbox-file-mode');
   else overlay.classList.add('memo-lightbox-image-mode');
-  const label = esc(name || (kind === 'video' ? '随记视频' : '随记图片'));
-  const media =
-    kind === 'video'
-      ? `<video class="memo-lightbox-media" src="${url}" controls autoplay playsinline webkit-playsinline preload="auto" aria-label="${label}"></video>`
-      : `<img class="memo-lightbox-media" src="${url}" alt="${label}" draggable="false" />`;
+  const label = esc(name || attachmentKindLabel(kind));
+  let media;
+  if (kind === 'video') {
+    media = `<video class="memo-lightbox-media" src="${url}" controls autoplay playsinline webkit-playsinline preload="auto" aria-label="${label}"></video>`;
+  } else if (kind === 'audio') {
+    media = `
+      <div class="memo-audio-panel">
+        <span class="memo-audio-icon">${icon('mic', 34)}</span>
+        <strong>${label}</strong>
+        <span class="memo-audio-meta">${attachment?.duration ? formatMediaDuration(attachment.duration) : '录音'}</span>
+        <audio class="memo-audio-player" src="${url}" controls autoplay preload="auto" aria-label="${label}"></audio>
+      </div>`;
+  } else if (kind === 'file') {
+    media = `
+      <div class="memo-file-panel">
+        <span class="memo-file-panel-icon">${icon('file', 38)}</span>
+        <strong>${label}</strong>
+        <span class="memo-file-panel-meta">${formatFileSize(attachment?.size)} · ${esc(attachment?.mime || '文件')}</span>
+        <div class="memo-file-panel-actions">
+          <button type="button" class="btn btn-soft" data-file-action="open">${icon('external', 16)}打开</button>
+          <button type="button" class="btn btn-ghost" data-file-action="save">${icon('download', 16)}保存到手机</button>
+        </div>
+      </div>`;
+  } else {
+    media = `<img class="memo-lightbox-media" src="${url}" alt="${label}" draggable="false" />`;
+  }
   overlay.innerHTML = `
     <button type="button" class="memo-lightbox-close" aria-label="关闭">${icon('x', 20)}</button>
     <div class="memo-lightbox-body">${media}</div>
   `;
-  overlay.addEventListener('click', (event) => {
+  overlay.addEventListener('click', async (event) => {
+    const fileAction = event.target.closest('[data-file-action]');
+    if (fileAction && attachment) {
+      const mode = fileAction.dataset.fileAction;
+      fileAction.disabled = true;
+      try {
+        const blob = await getMediaBlob(attachment.id);
+        if (!blob) throw new Error('附件文件缺失');
+        const result = await exportBlob(blob, attachment.name, attachment.mime, mode);
+        if (mode === 'save') {
+          // APK 内由系统文件保存器接管并提示结果；浏览器预览则直接下载。
+          if (result !== 'native') toast('文件已开始下载', 'success', 1800);
+        } else {
+          closeLightbox();
+        }
+      } catch (error) {
+        toast(error.message || '文件操作失败', 'error', 3200);
+      } finally {
+        fileAction.disabled = false;
+      }
+      return;
+    }
     if (event.target === overlay || event.target.closest('.memo-lightbox-close')) closeLightbox();
   });
   lightboxEl = overlay;
   document.body.appendChild(overlay);
   document.body.classList.add('lightbox-open');
-  const video = overlay.querySelector('video');
-  if (video) {
+  const playable = overlay.querySelector('video, audio');
+  if (playable) {
     // 用户点击才打开，允许带声音自动播放；被系统策略拦截时保留控制条。
-    const attempt = video.play();
+    const attempt = playable.play();
     if (attempt && typeof attempt.catch === 'function') attempt.catch(() => {});
   }
   lightboxBackUnregister = registerBackHandler(() => {
@@ -293,7 +369,7 @@ function closeGallery() {
   closeLightbox();
 }
 
-/** 以手机相册的方块缩略图形式展示一条随记的全部图片和视频。 */
+/** 以手机相册的方块缩略图形式展示一条随记的全部附件。 */
 function openGallery(memo) {
   const attachments = Array.isArray(memo.attachments) ? memo.attachments : [];
   if (!attachments.length) return;
@@ -303,11 +379,11 @@ function openGallery(memo) {
   overlay.className = 'memo-gallery';
   overlay.setAttribute('role', 'dialog');
   overlay.setAttribute('aria-modal', 'true');
-  overlay.setAttribute('aria-label', '全部图片和视频');
+  overlay.setAttribute('aria-label', '全部附件');
   overlay.innerHTML = `
     <header class="memo-gallery-head">
       <div class="memo-gallery-title">
-        <strong>图片和视频</strong>
+        <strong>全部附件</strong>
         <span>${attachments.length} 项 · ${esc(formatDateTime(memo.createdAt))}</span>
       </div>
       <button type="button" class="memo-gallery-close" aria-label="关闭">${icon('x', 20)}</button>
@@ -315,14 +391,19 @@ function openGallery(memo) {
     <div class="memo-gallery-grid">
       ${attachments
         .map((attachment) => {
-          const name = esc(attachment.name || (attachment.kind === 'video' ? '视频' : '图片'));
+          const name = esc(attachmentLabel(attachment));
+          const kind = attachment.kind;
+          const staticTile = kind === 'audio' || kind === 'file';
+          const iconName = kind === 'video' ? 'video' : kind === 'audio' ? 'mic' : kind === 'file' ? 'file' : 'image';
           return `
-            <button type="button" class="memo-gallery-tile ${attachment.kind === 'video' ? 'is-video' : ''}"
-              data-gallery-media="${esc(attachment.id)}" aria-label="查看${attachment.kind === 'video' ? '视频' : '图片'}：${name}">
-              <span class="memo-gallery-placeholder">${icon(attachment.kind === 'video' ? 'video' : 'image', 20)}</span>
-              <img alt="${name}" loading="lazy" draggable="false" />
-              ${attachment.kind === 'video' ? `<span class="memo-gallery-play">${icon('play', 16)}</span>` : ''}
-              ${attachment.kind === 'video' && attachment.duration ? `<span class="memo-media-duration">${formatMediaDuration(attachment.duration)}</span>` : ''}
+            <button type="button" class="memo-gallery-tile ${kind === 'video' ? 'is-video' : ''} ${kind === 'audio' ? 'is-audio' : ''} ${kind === 'file' ? 'is-file' : ''} ${staticTile ? 'is-static' : ''}"
+              data-gallery-media="${esc(attachment.id)}" aria-label="查看${attachmentKindLabel(kind)}：${name}">
+              <span class="memo-gallery-placeholder">${icon(iconName, 20)}</span>
+              ${staticTile ? '' : `<img alt="${name}" loading="lazy" draggable="false" />`}
+              ${kind === 'video' ? `<span class="memo-gallery-play">${icon('play', 16)}</span>` : ''}
+              ${kind === 'audio' ? `<span class="memo-gallery-play">${icon('play', 16)}</span>` : ''}
+              ${(kind === 'video' || kind === 'audio') && attachment.duration ? `<span class="memo-media-duration">${formatMediaDuration(attachment.duration)}</span>` : ''}
+              ${staticTile ? `<span class="memo-gallery-label">${name}</span>` : ''}
             </button>`;
         })
         .join('')}
@@ -340,10 +421,10 @@ function openGallery(memo) {
     const attachment = attachments.find((item) => item.id === id);
     const url = await getMediaUrl(id);
     if (!url) {
-      toast('媒体文件缺失，可能没有随网盘备份一起恢复', 'error', 3000);
+      toast('附件文件缺失，可能没有随网盘备份一起恢复', 'error', 3000);
       return;
     }
-    openLightbox(url, attachment?.kind || 'image', attachment?.name || '');
+    openLightbox(url, attachment?.kind || 'image', attachment?.name || '', attachment);
   });
 
   galleryEl = overlay;
@@ -353,9 +434,11 @@ function openGallery(memo) {
 
   Promise.all(
     attachments.map(async (attachment) => {
+      if (attachment.kind !== 'image' && attachment.kind !== 'video') return;
       const tile = overlay.querySelector(`[data-gallery-media="${attachment.id}"]`);
       if (!tile) return;
       const image = tile.querySelector('img');
+      if (!image) return;
       const url =
         attachment.kind === 'video'
           ? await getVideoPoster(attachment.id)
@@ -545,6 +628,119 @@ function closeEmojiPanels(scope) {
   });
 }
 
+/** 绑定一块区域里的录音按钮与录音状态条。 */
+function setupAudioRecorder(root, { onRecorded, onBusyChange } = {}) {
+  const trigger = root.querySelector('[data-record-audio]');
+  const bar = root.querySelector('[data-recorder]');
+  if (!trigger || !bar) return { cancel() {}, destroy() {} };
+  const label = trigger.querySelector('[data-rec-label]');
+  const timeEl = bar.querySelector('[data-rec-time]');
+  const stateEl = bar.querySelector('[data-rec-state]');
+  const stopBtn = bar.querySelector('[data-rec-stop]');
+  const cancelBtn = bar.querySelector('[data-rec-cancel]');
+  let session = null;
+  let timer = null;
+  let busy = false;
+  let starting = false;
+
+  const setBusy = (value) => {
+    if (busy === value) return;
+    busy = value;
+    onBusyChange?.(value);
+  };
+  const setTime = () => {
+    if (!session || !timeEl) return;
+    timeEl.textContent = formatMediaDuration(Math.floor(session.elapsed));
+  };
+  const paint = (recording) => {
+    trigger.classList.toggle('recording', recording);
+    if (label) label.textContent = recording ? '停止' : '录音';
+    trigger.setAttribute('aria-label', recording ? '停止录音' : '开始录音');
+    if (stopBtn) stopBtn.disabled = !recording;
+    if (cancelBtn) cancelBtn.disabled = !recording;
+  };
+  const stopTimer = () => {
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+  };
+
+  async function start() {
+    if (starting || session) return;
+    if (!canRecordAudio()) {
+      toast('当前设备不支持录音', 'error', 2600);
+      return;
+    }
+    starting = true;
+    bar.hidden = false;
+    if (stateEl) stateEl.textContent = '正在请求麦克风…';
+    paint(false);
+    setBusy(true);
+    try {
+      session = await startAudioRecording();
+      if (stateEl) stateEl.textContent = '正在录音…';
+      paint(true);
+      setTime();
+      stopTimer();
+      timer = setInterval(setTime, 250);
+    } catch (error) {
+      bar.hidden = true;
+      setBusy(false);
+      paint(false);
+      toast(error.message || '录音失败', 'error', 3000);
+    } finally {
+      starting = false;
+    }
+  }
+
+  async function finish(cancel) {
+    if (!session) return;
+    const current = session;
+    session = null;
+    stopTimer();
+    paint(false);
+    if (stateEl) stateEl.textContent = cancel ? '正在取消…' : '正在保存录音…';
+    try {
+      const result = cancel ? await current.cancel() : await current.stop();
+      if (!cancel && result && result.blob && result.blob.size) {
+        const file = new File([result.blob], recordingFileName(result.mime), {
+          type: result.mime || 'audio/mp4',
+        });
+        await onRecorded?.(file, result.duration);
+      }
+    } catch (error) {
+      toast(error.message || '录音失败', 'error', 3000);
+    } finally {
+      bar.hidden = true;
+      setBusy(false);
+      if (stateEl) stateEl.textContent = '正在录音…';
+    }
+  }
+
+  trigger.addEventListener('click', () => {
+    if (session) finish(false);
+    else start();
+  });
+  stopBtn?.addEventListener('click', () => finish(false));
+  cancelBtn?.addEventListener('click', () => finish(true));
+
+  return {
+    cancel() {
+      if (session) finish(true);
+      else bar.hidden = true;
+    },
+    destroy() {
+      stopTimer();
+      if (session) {
+        session.cancel().catch(() => {});
+        session = null;
+      }
+      setBusy(false);
+    },
+  };
+}
+
 function bindMarkdownToolbar(root) {
   root.addEventListener('click', (event) => {
     const emojiButton = event.target.closest('[data-emoji]');
@@ -580,16 +776,26 @@ function bindMarkdownToolbar(root) {
 }
 
 function pendingMediaHtml(attachment) {
-  const name = esc(attachment.name || (attachment.kind === 'video' ? '视频' : '图片'));
-  const preview = !attachment.previewUrl
-    ? `<span class="memo-pending-loading">${icon('image', 18)}加载中…</span>`
-    : attachment.kind === 'video'
-      ? `<video src="${attachment.previewUrl}" muted playsinline preload="metadata"></video>
+  const name = esc(attachmentLabel(attachment));
+  const kind = attachment.kind;
+  let preview;
+  if (!attachment.previewUrl) {
+    preview = `<span class="memo-pending-loading">${icon('file', 18)}加载中…</span>`;
+  } else if (kind === 'video') {
+    preview = `<video src="${attachment.previewUrl}" muted playsinline preload="metadata"></video>
          <span class="memo-pending-play">${icon('play', 16)}</span>
-         ${attachment.duration ? `<span class="memo-media-duration">${formatMediaDuration(attachment.duration)}</span>` : ''}`
-      : `<img src="${attachment.previewUrl}" alt="${name}" />`;
+         ${attachment.duration ? `<span class="memo-media-duration">${formatMediaDuration(attachment.duration)}</span>` : ''}`;
+  } else if (kind === 'audio') {
+    preview = `<span class="memo-pending-icon">${icon('mic', 22)}</span>
+         ${attachment.duration ? `<span class="memo-pending-duration">${formatMediaDuration(attachment.duration)}</span>` : ''}`;
+  } else if (kind === 'file') {
+    preview = `<span class="memo-pending-icon">${icon('file', 22)}</span>
+         <span class="memo-pending-size">${formatFileSize(attachment.size)}</span>`;
+  } else {
+    preview = `<img src="${attachment.previewUrl}" alt="${name}" />`;
+  }
   return `
-    <figure class="memo-pending-item" data-pending-media="${esc(attachment.id)}">
+    <figure class="memo-pending-item memo-pending-${esc(kind)}" data-pending-media="${esc(attachment.id)}">
       ${preview}
       <button type="button" class="memo-pending-remove" data-remove-media="${esc(attachment.id)}" aria-label="移除">${icon('x', 12)}</button>
       <figcaption>${name}</figcaption>
@@ -724,23 +930,31 @@ export async function render(container) {
       memoFilters.archived
         ? `<div id="memo-calendar"></div>`
         : `<section class="card memo-composer" id="memo-composer">
-            <textarea class="textarea memo-input" id="memo-input" rows="4" maxlength="50000" placeholder="记录此刻的想法…&#10;可以添加图片或视频，支持 Markdown 与 #标签"></textarea>
+            <textarea class="textarea memo-input" id="memo-input" rows="4" maxlength="50000" placeholder="记录此刻的想法…&#10;可以添加图片、视频、录音或任意文件，支持 Markdown 与 #标签"></textarea>
             ${markdownToolbarHtml()}
+            <div class="memo-recorder" data-recorder hidden>
+              <span class="memo-rec-dot" aria-hidden="true"></span>
+              <span class="memo-rec-time" data-rec-time>0:00</span>
+              <span class="memo-rec-state" data-rec-state>正在录音…</span>
+              <div class="memo-rec-actions">
+                <button type="button" class="btn btn-ghost btn-sm" data-rec-cancel>取消</button>
+                <button type="button" class="btn btn-primary btn-sm" data-rec-stop>完成</button>
+              </div>
+            </div>
             <div class="memo-pending-media" id="memo-pending-media" hidden></div>
             <div class="memo-composer-foot">
               <div class="memo-hints">
                 <div class="memo-media-tools">
-                  <button type="button" class="btn btn-ghost btn-sm" data-pick-media="image">${icon('image', 15)}图片</button>
-                  <button type="button" class="btn btn-ghost btn-sm" data-pick-media="video">${icon('video', 15)}视频</button>
+                  <button type="button" class="btn btn-ghost btn-sm" data-pick-file>${icon('upload', 15)}上传</button>
                   <button type="button" class="btn btn-ghost btn-sm" data-capture-media="image">${icon('camera', 15)}拍照</button>
                   <button type="button" class="btn btn-ghost btn-sm" data-capture-media="video">${icon('video', 15)}录像</button>
+                  <button type="button" class="btn btn-ghost btn-sm memo-record-btn" data-record-audio>${icon('mic', 15)}<span class="memo-rec-label" data-rec-label>录音</span></button>
                 </div>
                 <span class="tag-preview" id="tag-preview"></span>
               </div>
               <button type="button" class="btn btn-primary" id="memo-save">${icon('plus', 16)}发布随记</button>
             </div>
-            <input type="file" id="memo-image-input" accept="image/*" multiple hidden />
-            <input type="file" id="memo-video-input" accept="video/*" multiple hidden />
+            <input type="file" id="memo-file-input" multiple hidden />
             <input type="file" id="memo-camera-image" accept="image/*" capture="environment" hidden />
             <input type="file" id="memo-camera-video" accept="video/*" capture="environment" hidden />
           </section>`
@@ -834,12 +1048,12 @@ export async function render(container) {
     pendingBox.innerHTML = composerAttachments.map(pendingMediaHtml).join('');
   }
 
-  async function addMediaFiles(files) {
+  async function addMediaFiles(files, durationHint = null) {
     const list = [...(files || [])].filter(Boolean);
     if (!list.length) return;
     const room = MAX_ATTACHMENTS - composerAttachments.length;
     if (room <= 0) {
-      toast(`每条随记最多添加 ${MAX_ATTACHMENTS} 个图片或视频`, 'error', 2600);
+      toast(`每条随记最多添加 ${MAX_ATTACHMENTS} 个附件`, 'error', 2600);
       return;
     }
     if (list.length > room) toast(`最多还能添加 ${room} 个`, 'error', 2200);
@@ -848,6 +1062,9 @@ export async function render(container) {
       for (const file of list.slice(0, room)) {
         try {
           const { meta, blob } = await prepareAttachment(file);
+          if (meta.kind === 'audio' && !meta.duration && durationHint) {
+            meta.duration = Math.round(Number(durationHint) * 10) / 10;
+          }
           await putMedia(meta.id, blob);
           composerAttachments.push({ ...meta, previewUrl: await getMediaUrl(meta.id) });
           renderPendingMedia();
@@ -905,14 +1122,12 @@ export async function render(container) {
     await deleteMedia(id);
   });
 
-  const imageInput = container.querySelector('#memo-image-input');
-  const videoInput = container.querySelector('#memo-video-input');
+  const fileInput = container.querySelector('#memo-file-input');
   const cameraImageInput = container.querySelector('#memo-camera-image');
   const cameraVideoInput = container.querySelector('#memo-camera-video');
 
   for (const [input, files] of [
-    [imageInput, () => imageInput.files],
-    [videoInput, () => videoInput.files],
+    [fileInput, () => fileInput.files],
     [cameraImageInput, () => cameraImageInput.files],
     [cameraVideoInput, () => cameraVideoInput.files],
   ]) {
@@ -922,8 +1137,7 @@ export async function render(container) {
     });
   }
 
-  container.querySelector('[data-pick-media="image"]')?.addEventListener('click', () => imageInput?.click());
-  container.querySelector('[data-pick-media="video"]')?.addEventListener('click', () => videoInput?.click());
+  container.querySelector('[data-pick-file]')?.addEventListener('click', () => fileInput?.click());
   container.querySelector('[data-capture-media="image"]')?.addEventListener('click', () =>
     captureMedia('image', cameraImageInput, addMediaFiles)
   );
@@ -931,16 +1145,23 @@ export async function render(container) {
     captureMedia('video', cameraVideoInput, addMediaFiles)
   );
 
+  const recorder = setupAudioRecorder(container, {
+    onRecorded: (file, duration) => addMediaFiles([file], duration),
+    onBusyChange: (busy) => {
+      composerBusy += busy ? 1 : -1;
+    },
+  });
+
   async function saveMemo() {
     if (!memoInput) return;
     if (composerBusy) {
-      toast('图片 / 视频正在处理，请稍候', 'error', 2200);
+      toast('附件正在处理，请稍候', 'error', 2200);
       return;
     }
     const content = memoInput.value.trim();
     if (!content && !composerAttachments.length) {
       memoInput.focus();
-      toast('写点什么，或添加图片 / 视频', 'error', 2200);
+      toast('写点什么，或添加图片、录音或文件', 'error', 2200);
       return;
     }
     const button = container.querySelector('#memo-save');
@@ -1057,10 +1278,10 @@ export async function render(container) {
       const attachment = (memo?.attachments || []).find((item) => item.id === id);
       const url = await getMediaUrl(id);
       if (!url) {
-        toast('媒体文件缺失，可能没有随网盘备份一起恢复', 'error', 3000);
+        toast('附件文件缺失，可能没有随网盘备份一起恢复', 'error', 3000);
         return;
       }
-      openLightbox(url, attachment?.kind || 'image', attachment?.name || '');
+      openLightbox(url, attachment?.kind || 'image', attachment?.name || '', attachment);
       return;
     }
 
@@ -1117,10 +1338,11 @@ export async function render(container) {
     let closed = false;
     let autoSaveTimer = null;
     let flushOnClose = null;
+    let cancelRecording = null;
 
     const modal = openModal({
       title: '编辑随记',
-      subtitle: '支持 Markdown、#标签与图片视频，修改会自动保存',
+      subtitle: '支持 Markdown、#标签与附件，修改会自动保存',
       size: 'modal-md',
       body: `
         <form id="edit-memo-form" class="form-stack">
@@ -1128,22 +1350,30 @@ export async function render(container) {
           ${markdownToolbarHtml()}
           <div class="memo-edit-media">
             <div class="memo-edit-media-head">
-              <strong>图片 / 视频</strong>
+              <strong>附件（原文件保存，不压缩）</strong>
               <div class="memo-media-tools">
-                <button type="button" class="btn btn-ghost btn-sm" data-edit-pick="image">${icon('image', 15)}图片</button>
-                <button type="button" class="btn btn-ghost btn-sm" data-edit-pick="video">${icon('video', 15)}视频</button>
+                <button type="button" class="btn btn-ghost btn-sm" data-edit-pick>${icon('upload', 15)}上传</button>
                 <button type="button" class="btn btn-ghost btn-sm" data-edit-capture="image">${icon('camera', 15)}拍照</button>
                 <button type="button" class="btn btn-ghost btn-sm" data-edit-capture="video">${icon('video', 15)}录像</button>
+                <button type="button" class="btn btn-ghost btn-sm memo-record-btn" data-record-audio>${icon('mic', 15)}<span class="memo-rec-label" data-rec-label>录音</span></button>
+              </div>
+            </div>
+            <div class="memo-recorder" data-recorder hidden>
+              <span class="memo-rec-dot" aria-hidden="true"></span>
+              <span class="memo-rec-time" data-rec-time>0:00</span>
+              <span class="memo-rec-state" data-rec-state>正在录音…</span>
+              <div class="memo-rec-actions">
+                <button type="button" class="btn btn-ghost btn-sm" data-rec-cancel>取消</button>
+                <button type="button" class="btn btn-primary btn-sm" data-rec-stop>完成</button>
               </div>
             </div>
             <div class="memo-pending-media" id="edit-pending-media"></div>
-            <input type="file" id="edit-image-input" accept="image/*" multiple hidden />
-            <input type="file" id="edit-video-input" accept="video/*" multiple hidden />
+            <input type="file" id="edit-file-input" multiple hidden />
             <input type="file" id="edit-camera-image" accept="image/*" capture="environment" hidden />
             <input type="file" id="edit-camera-video" accept="video/*" capture="environment" hidden />
           </div>
           <div class="form-foot memo-edit-foot">
-            <span class="hint">标签会自动从 #标签 中提取，媒体只保存在本机</span>
+            <span class="hint">标签会自动从 #标签 中提取，附件只保存在本机</span>
             <div class="modal-actions">
               <span class="save-hint memo-edit-save" data-save-hint>所有修改已保存</span>
               <button type="button" class="btn btn-ghost" data-cancel>关闭</button>
@@ -1158,8 +1388,7 @@ export async function render(container) {
         const editBox = root.querySelector('#edit-pending-media');
         const saveHint = root.querySelector('[data-save-hint]');
         const saveButton = form.querySelector('button[type="submit"]');
-        const imageInput = root.querySelector('#edit-image-input');
-        const videoInput = root.querySelector('#edit-video-input');
+        const fileInput = root.querySelector('#edit-file-input');
         const cameraImageInput = root.querySelector('#edit-camera-image');
         const cameraVideoInput = root.querySelector('#edit-camera-video');
         bindMarkdownToolbar(root);
@@ -1221,7 +1450,7 @@ export async function render(container) {
 
         async function doPersist({ final = false } = {}) {
           if (editBusy && final) {
-            toast('图片 / 视频正在处理，请稍候', 'error', 2200);
+            toast('附件正在处理，请稍候', 'error', 2200);
             return false;
           }
           const content = contentEl.value.trim();
@@ -1229,9 +1458,9 @@ export async function render(container) {
           if (!content && !attachments.length) {
             if (final) {
               contentEl.focus();
-              toast('写点什么，或添加图片 / 视频', 'error', 2200);
+              toast('写点什么，或添加图片、录音或文件', 'error', 2200);
             }
-            setSaveHint('写点什么，或添加图片 / 视频', 'error');
+            setSaveHint('写点什么，或添加图片、录音或文件', 'error');
             return false;
           }
           const signature = JSON.stringify({ content, attachments });
@@ -1286,15 +1515,15 @@ export async function render(container) {
         function renderEditMedia() {
           editBox.innerHTML = editAttachments.length
             ? editAttachments.map(pendingMediaHtml).join('')
-            : '<p class="hint">还没有图片或视频，可以添加或直接拍摄。</p>';
+            : '<p class="hint">还没有附件，可以上传文件、拍照、录像或录音。</p>';
         }
 
-        async function addEditFiles(files) {
+        async function addEditFiles(files, durationHint = null) {
           const list = [...(files || [])].filter(Boolean);
           if (!list.length) return;
           const room = MAX_ATTACHMENTS - editAttachments.length;
           if (room <= 0) {
-            toast(`每条随记最多添加 ${MAX_ATTACHMENTS} 个图片或视频`, 'error', 2600);
+            toast(`每条随记最多添加 ${MAX_ATTACHMENTS} 个附件`, 'error', 2600);
             return;
           }
           if (list.length > room) toast(`最多还能添加 ${room} 个`, 'error', 2200);
@@ -1304,6 +1533,9 @@ export async function render(container) {
             for (const file of list.slice(0, room)) {
               try {
                 const { meta, blob } = await prepareAttachment(file);
+                if (meta.kind === 'audio' && !meta.duration && durationHint) {
+                  meta.duration = Math.round(Number(durationHint) * 10) / 10;
+                }
                 await putMedia(meta.id, blob);
                 if (closed) {
                   await deleteMedia(meta.id);
@@ -1339,8 +1571,7 @@ export async function render(container) {
         });
 
         for (const [input, getFiles] of [
-          [imageInput, () => imageInput.files],
-          [videoInput, () => videoInput.files],
+          [fileInput, () => fileInput.files],
           [cameraImageInput, () => cameraImageInput.files],
           [cameraVideoInput, () => cameraVideoInput.files],
         ]) {
@@ -1350,14 +1581,21 @@ export async function render(container) {
           });
         }
 
-        root.querySelector('[data-edit-pick="image"]').addEventListener('click', () => imageInput.click());
-        root.querySelector('[data-edit-pick="video"]').addEventListener('click', () => videoInput.click());
-        root.querySelector('[data-edit-capture="image"]').addEventListener('click', () =>
+        root.querySelector('[data-edit-pick]')?.addEventListener('click', () => fileInput?.click());
+        root.querySelector('[data-edit-capture="image"]')?.addEventListener('click', () =>
           captureMedia('image', cameraImageInput, addEditFiles)
         );
-        root.querySelector('[data-edit-capture="video"]').addEventListener('click', () =>
+        root.querySelector('[data-edit-capture="video"]')?.addEventListener('click', () =>
           captureMedia('video', cameraVideoInput, addEditFiles)
         );
+
+        const recorder = setupAudioRecorder(root, {
+          onRecorded: (file, duration) => addEditFiles([file], duration),
+          onBusyChange: (busy) => {
+            editBusy += busy ? 1 : -1;
+          },
+        });
+        cancelRecording = () => recorder.cancel();
 
         renderEditMedia();
         updateSaveState();
@@ -1376,7 +1614,7 @@ export async function render(container) {
           clearTimeout(autoSaveTimer);
           autoSaveTimer = null;
           if (editBusy) {
-            toast('图片 / 视频正在处理，请稍候', 'error', 2200);
+            toast('附件正在处理，请稍候', 'error', 2200);
             return;
           }
           if (saveButton) saveButton.disabled = true;
@@ -1392,6 +1630,7 @@ export async function render(container) {
       },
       onClose() {
         closed = true;
+        cancelRecording?.();
         const flushing = flushOnClose ? flushOnClose() : Promise.resolve(true);
         flushing.finally(async () => {
           if (addedIds.length) {
@@ -1414,6 +1653,7 @@ export async function render(container) {
   }
 
   return () => {
+    recorder.destroy();
     closeGallery();
     closeLightbox();
   };

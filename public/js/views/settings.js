@@ -44,7 +44,7 @@ function localMonthsHtml(months) {
       <div class="backup-month-row">
         <div>
           <strong>${esc(monthLabel(row.month))}</strong>
-          <span class="hint">${row.memos} 条随记${row.attachments ? ` · ${row.attachments} 个图片视频` : ''}</span>
+          <span class="hint">${row.memos} 条随记${row.attachments ? ` · ${row.attachments} 个附件` : ''}</span>
         </div>
         <button type="button" class="btn btn-danger-ghost btn-sm" data-delete-month="${esc(row.month)}">删除该月</button>
       </div>`
@@ -262,7 +262,7 @@ export async function render(container) {
           <div class="data-action-row">
             <div>
               <strong>备份到网盘</strong>
-              <p>把全部项目、任务、随记、标签、图片视频与专注记录备份到 ${esc(monthLabel(thisMonth))}。同月再次备份会覆盖该月。</p>
+              <p>把全部项目、任务、随记、标签、附件与专注记录备份到 ${esc(monthLabel(thisMonth))}。同月再次备份会覆盖该月。</p>
             </div>
             <button type="button" class="btn btn-primary" id="cloud-backup">${icon('upload', 16)}备份到网盘</button>
           </div>
@@ -294,14 +294,14 @@ export async function render(container) {
           <div class="data-action-row danger-row">
             <div>
               <strong>恢复初始状态</strong>
-              <p>删除手机上全部任务、随记、图片视频与专注记录，并恢复默认示例内容。云端备份不受影响。</p>
+              <p>删除手机上全部任务、随记、附件与专注记录，并恢复默认示例内容。云端备份不受影响。</p>
             </div>
             <button type="button" class="btn btn-danger-ghost" data-action="reset">${icon('trash', 16)}清空数据</button>
           </div>
         </div>
         <div class="setting-note">
           <span class="settings-icon small">${icon('info', 16)}</span>
-          <p>删除某个月的随记只会清理手机本地记录和对应图片视频；需要时可以从网盘对应月份重新恢复。</p>
+          <p>删除某个月的随记只会清理手机本地记录和对应附件；需要时可以从网盘对应月份重新恢复。</p>
         </div>
       </section>
 
@@ -793,7 +793,7 @@ export async function render(container) {
     const confirmed = await confirmDialog({
       title: `删除 ${monthLabel(month)} 的随记`,
       message:
-        '只删除手机本地这个月的随记和对应图片视频；任务、专注记录、其他月份以及网盘备份都不会受影响。确定删除吗？',
+        '只删除手机本地这个月的随记和对应附件；任务、专注记录、其他月份以及网盘备份都不会受影响。确定删除吗？',
       confirmText: '删除该月',
       danger: true,
     });

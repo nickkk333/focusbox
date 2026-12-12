@@ -13,7 +13,7 @@
 最新安装包：
 
 ```text
-release/focusbox-android-1.6.1.apk
+release/focusbox-android-1.6.2.apk
 ```
 
 把 APK 传到手机安装，允许「安装未知来源应用」即可。应用最低支持 Android 7.0（API 24）。
@@ -26,7 +26,7 @@ release/focusbox-android-1.6.1.apk
 - 今日专注时长、完成番茄数、完成任务数、连续专注天数与逾期任务概览
 - 当前日期落在「开始日期～截止日期」区间内的任务会显示在今日，可快速勾选完成或直接开始专注
 - 快速添加今日任务
-- 随手写随记，支持置顶、标签与图片视频
+- 随手写随记，支持置顶、标签与图片、视频、录音、任意文件附件
 - 最近随记预览与置顶标记
 
 ### 任务清单
@@ -60,9 +60,11 @@ release/focusbox-android-1.6.1.apk
 - 编辑器内置 Markdown 快捷工具栏：粗体、斜体、标题、列表、待办、引用、代码与链接，手机上不用记语法也能排版
 - `#标签` 自动提取与聚合
 - 搜索、按标签筛选、置顶、归档、编辑与删除
-- 支持添加图片 / 视频，或直接调用相机拍照、录像；图片与视频均保存原始文件，不压缩画质（单图上限 100MB、单视频上限 1GB）
-- 图片按屏幕宽度铺满展示，视频缩略图使用首帧画面；每条随记的媒体只占一行，左右滑动查看
-- 随记右上角的相册按钮可查看全部图片与视频，方块缩略图排布，点击即可全屏查看或播放；长图可上下拖动浏览
+- 支持上传图片、视频、录音和任意类型文件，也可直接调用相机拍照、录像或使用手机麦克风实时录音
+- 上传的附件一律保存原始文件，不压缩、不转码；随记支持多选上传，单条最多 12 个附件
+- 图片按屏幕宽度铺满展示，视频缩略图使用首帧画面；每条随记的附件只占一行，左右滑动查看
+- 随记右上角的相册按钮可查看全部附件，方块缩略图排布，点击即可全屏查看、播放录音或打开文件；文件可另存到手机
+- 录音在应用内直接完成，可暂停查看时长；任意文件可交给系统应用打开，或通过系统文件保存器存到手机
 - 每条随记显示精确到分钟的日期与时间
 - 归档页提供按月日历：有记录的日期带标识，点击日期只看当天
 - 当天还没有写随记时，会在设置的提醒时间（默认 23:00）收到提醒
@@ -76,7 +78,7 @@ release/focusbox-android-1.6.1.apk
 - 主题：浅色 / 深色 / 跟随系统
 - 番茄钟参数、系统通知开关与提醒设置
 - WebDAV 网盘备份与按月恢复
-- 按月删除本机随记及其图片视频
+- 按月删除本机随记及其附件
 - 一键恢复初始示例数据
 
 ## 网盘备份（WebDAV）
@@ -92,13 +94,13 @@ release/focusbox-android-1.6.1.apk
 <备份目录>/2026-11/media/<附件ID>
 ```
 
-- 每次备份当前月份的全部数据，写入该月文件夹；同一个月再次备份会覆盖该月的 `records.json` 与媒体文件。
+- 每次备份当前月份的全部数据，写入该月文件夹；同一个月再次备份会覆盖该月的 `records.json` 与附件文件。
 - 备份包含项目、任务、子任务、每日打卡、投入时间、全部随记（含归档、标签、附件元数据与原始时间戳）、专注记录与设置。
-- 图片与视频作为独立文件上传到 `media/`，避免把大文件塞进 JSON。
+- 图片、视频、录音与文件作为独立文件上传到 `media/`，避免把大文件塞进 JSON。
 - 网盘里的旧月份不会被应用删除；需要清理时请自行在网盘侧操作。
-- 恢复按月进行，按「记录 ID + 原始时间戳」合并到手机：不会清空手机上的新数据，也不会产生重复记录；图片视频会一并恢复到本机。
+- 恢复按月进行，按「记录 ID + 原始时间戳」合并到手机：不会清空手机上的新数据，也不会产生重复记录；附件会一并恢复到本机。
 - 随记时间精确到分钟，重复备份、删除后恢复或多次恢复都不会产生重复的时间点记录。
-- 「删除本机某月」只删除该月随记和对应媒体；任务、项目、专注记录、其他月份和云端备份都不受影响。
+- 「删除本机某月」只删除该月随记和对应附件；任务、项目、专注记录、其他月份和云端备份都不受影响。
 - WebDAV 地址、用户名、密码只保存在这台手机的本机存储中，不会写入云端备份文件。
 
 支持任何标准 WebDAV 服务，例如群晖 / 威联通 / TrueNAS 等 NAS、Nextcloud，或提供 WebDAV 入口的网盘与网关服务。若使用 HTTPS，请确保证书有效；也可以使用局域网内的 `http://` 地址。
@@ -121,14 +123,14 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 powershell -ExecutionPolicy Bypass -File scripts\publish-release.ps1
 ```
 
-发布脚本会读取 `AndroidManifest.xml` 中的版本号，创建 `v1.6.1` 形式的 Release，并上传 APK 与 SHA-256 校验文件；如果存在 `scripts/release-notes-v1.6.1.md`，会自动作为 Release 说明。请务必使用仓库内的 `android/keystore/focusbox.jks` 签名，否则系统会拒绝覆盖安装。
+发布脚本会读取 `AndroidManifest.xml` 中的版本号，创建 `v1.6.2` 形式的 Release，并上传 APK 与 SHA-256 校验文件；如果存在 `scripts/release-notes-v1.6.2.md`，会自动作为 Release 说明。请务必使用仓库内的 `android/keystore/focusbox.jks` 签名，否则系统会拒绝覆盖安装。
 
 应用内更新只接受 `https://github.com/...` 的 APK 地址，并在安装前用 `PackageManager` 校验包名与版本号；不会自动静默安装，仍由用户在系统安装器中确认。
 
 ## 数据保存位置
 
 - 文字数据与设置：WebView `localStorage` 中的 `focusbox.local.v2`。
-- 图片与视频：WebView IndexedDB 的 `focusbox-media / files`。
+- 图片、视频、录音与文件附件：WebView IndexedDB 的 `focusbox-media / files`。
 - WebDAV 配置：`localStorage` 中的 `focusbox.backup.webdav.v1`。
 - 系统提醒计划：原生 `SharedPreferences` 中的 `focusbox.reminders`，只保存未来几天的提醒时间与文案。
 - 应用声明 `android:allowBackup="false"`，系统云备份不会带走本机数据。卸载应用会删除全部本地数据，请先备份到网盘。
@@ -144,8 +146,8 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 输出：
 
 ```text
-release/focusbox-android-1.6.1.apk
-release/focusbox-android-1.6.1.apk.sha256
+release/focusbox-android-1.6.2.apk
+release/focusbox-android-1.6.2.apk.sha256
 ```
 
 构建时会：

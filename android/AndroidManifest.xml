@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.nickkk333.focusbox"
-    android:versionCode="24"
-    android:versionName="1.6.1">
+    android:versionCode="25"
+    android:versionName="1.6.2">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -20,6 +20,10 @@
 
     <!-- 从 GitHub 下载新版本后调用系统安装器。 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- 随记实时录音；首次录音时由系统弹窗询问。 -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 
     <!-- Android 11+ 需要声明才能查询相机 / 录像应用，用于授予写入临时文件的权限。 -->
     <queries>

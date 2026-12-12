@@ -119,11 +119,33 @@ function sanitizeAttachments(value) {
     if (!item || typeof item !== 'object' || attachments.length >= 12) continue;
     const id = asText(item.id, { max: 80 }).trim();
     if (!/^[A-Za-z0-9_-]{6,80}$/.test(id) || seen.has(id)) continue;
-    const kind = item.kind === 'video' ? 'video' : item.kind === 'image' ? 'image' : '';
-    const mime = asText(item.mime, { max: 100 }).trim().toLowerCase();
-    if (!kind || !mime.startsWith(`${kind}/`)) continue;
-    const name = asText(item.name, { max: 120 }).trim() || (kind === 'video' ? '视频' : '图片');
-    const size = asInt(item.size, { min: 0, max: 1024 * 1024 * 1024, fallback: 0 });
+    const kind =
+      item.kind === 'video'
+        ? 'video'
+        : item.kind === 'audio'
+          ? 'audio'
+          : item.kind === 'file'
+            ? 'file'
+            : item.kind === 'image'
+              ? 'image'
+              : '';
+    if (!kind) continue;
+    const mime =
+      asText(item.mime, { max: 120 }).trim().toLowerCase() ||
+      (kind === 'video'
+        ? 'video/mp4'
+        : kind === 'audio'
+          ? 'audio/mp4'
+          : kind === 'image'
+            ? 'image/jpeg'
+            : 'application/octet-stream');
+    if (kind === 'image' && !mime.startsWith('image/')) continue;
+    if (kind === 'video' && !mime.startsWith('video/')) continue;
+    if (kind === 'audio' && !mime.startsWith('audio/')) continue;
+    const fallbackName =
+      kind === 'video' ? '视频' : kind === 'audio' ? '录音' : kind === 'file' ? '文件' : '图片';
+    const name = asText(item.name, { max: 160 }).trim() || fallbackName;
+    const size = asInt(item.size, { min: 0, max: 16 * 1024 * 1024 * 1024, fallback: 0 });
     const width = asInt(item.width, { min: 0, max: 100000, fallback: 0 });
     const height = asInt(item.height, { min: 0, max: 100000, fallback: 0 });
     const duration = Math.min(86400, Math.max(0, Number(item.duration) || 0));
@@ -1548,7 +1570,7 @@ export function createLocalApi({
   function createMemo(body) {
     const content = asText(body.content, { max: 50000 }).trim();
     const attachments = sanitizeAttachments(body.attachments);
-    if (!content && !attachments.length) throw httpError(400, '随记内容或图片视频不能为空');
+    if (!content && !attachments.length) throw httpError(400, '随记内容或附件不能为空');
     const tags = extractTags(content);
     const now = minuteIso(nowIso());
     const memo = {
@@ -1573,7 +1595,7 @@ export function createLocalApi({
     const content = body.content === undefined ? memo.content : asText(body.content, { max: 50000 }).trim();
     const attachments =
       body.attachments === undefined ? sanitizeAttachments(memo.attachments) : sanitizeAttachments(body.attachments);
-    if (!content && !attachments.length) throw httpError(400, '随记内容或图片视频不能为空');
+    if (!content && !attachments.length) throw httpError(400, '随记内容或附件不能为空');
     const tags = body.content === undefined ? memo.tags : extractTags(content);
     const pinned = body.pinned === undefined ? memo.pinned : Boolean(body.pinned);
     const archived = body.archived === undefined ? memo.archived : Boolean(body.archived);

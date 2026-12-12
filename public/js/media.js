@@ -1,16 +1,25 @@
 /* ==========================================================================
-   FocusBox · 随记媒体（图片 / 视频）
+   FocusBox · 随记附件（图片 / 视频 / 录音 / 任意文件）
 
-   媒体二进制保存在 IndexedDB，随记本身只保存附件元数据，因此：
+   附件二进制保存在 IndexedDB，随记本身只保存附件元数据，因此：
    - localStorage 不会被大文件撑爆；
-   - WebDAV 备份时媒体作为独立文件上传，恢复时再写回 IndexedDB。
+   - 上传的文件按原样保存，不压缩、不转码；
+   - WebDAV 备份时附件作为独立文件上传，恢复时再写回 IndexedDB。
    ========================================================================== */
 
 const DB_NAME = 'focusbox-media';
 const DB_VERSION = 1;
 const STORE_NAME = 'files';
-const MAX_IMAGE_BYTES = 100 * 1024 * 1024;
-const MAX_VIDEO_BYTES = 1024 * 1024 * 1024;
+const RECORDING_CHUNK_MS = 1000;
+const RECORDING_MIMES = [
+  // MP4（AAC）兼容性最好且会写入完整时长信息，优先使用；不支持时退回 WebM。
+  'audio/mp4;codecs=mp4a.40.2',
+  'audio/mp4',
+  'audio/webm;codecs=opus',
+  'audio/webm',
+  'audio/ogg;codecs=opus',
+  'audio/3gpp',
+];
 
 const memoryStore = new Map();
 const urlCache = new Map();
@@ -69,8 +78,106 @@ function requestResult(request) {
 }
 
 function safeFileName(name, fallback) {
-  const text = String(name || '').trim();
-  return (text || fallback).slice(0, 120);
+  let text = String(name || '')
+    .replace(/[\u0000-\u001f\u007f\\/:*?"<>|]/g, '_')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!text) text = String(fallback || '文件');
+  if (text.length <= 120) return text;
+  const dot = text.lastIndexOf('.');
+  const ext = dot > 0 && text.length - dot <= 16 ? text.slice(dot) : '';
+  return text.slice(0, 120 - ext.length) + ext;
+}
+
+const EXTENSION_MIMES = {
+  jpg: 'image/jpeg',
+  jpeg: 'image/jpeg',
+  png: 'image/png',
+  gif: 'image/gif',
+  webp: 'image/webp',
+  bmp: 'image/bmp',
+  heic: 'image/heic',
+  heif: 'image/heif',
+  svg: 'image/svg+xml',
+  avif: 'image/avif',
+  mp4: 'video/mp4',
+  m4v: 'video/x-m4v',
+  mov: 'video/quicktime',
+  webm: 'video/webm',
+  mkv: 'video/x-matroska',
+  '3gp': 'video/3gpp',
+  mp3: 'audio/mpeg',
+  m4a: 'audio/mp4',
+  aac: 'audio/aac',
+  wav: 'audio/wav',
+  ogg: 'audio/ogg',
+  oga: 'audio/ogg',
+  opus: 'audio/ogg',
+  flac: 'audio/flac',
+  amr: 'audio/amr',
+  pdf: 'application/pdf',
+  txt: 'text/plain',
+  md: 'text/markdown',
+  json: 'application/json',
+  zip: 'application/zip',
+  doc: 'application/msword',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xls: 'application/vnd.ms-excel',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  ppt: 'application/vnd.ms-powerpoint',
+  pptx: 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+};
+
+function mimeFromName(name) {
+  const match = /\.([A-Za-z0-9]{1,12})$/.exec(String(name || ''));
+  return match ? EXTENSION_MIMES[match[1].toLowerCase()] || '' : '';
+}
+
+function kindFromMime(mime, name) {
+  const type = String(mime || mimeFromName(name)).toLowerCase();
+  if (type.startsWith('image/')) return 'image';
+  if (type.startsWith('video/')) return 'video';
+  if (type.startsWith('audio/')) return 'audio';
+  return 'file';
+}
+
+function defaultMime(kind) {
+  if (kind === 'image') return 'image/jpeg';
+  if (kind === 'video') return 'video/mp4';
+  if (kind === 'audio') return 'audio/mp4';
+  return 'application/octet-stream';
+}
+
+function extensionForMime(mime) {
+  const type = String(mime || '').toLowerCase();
+  if (type.includes('webm')) return 'webm';
+  if (type.includes('ogg')) return 'ogg';
+  if (type.includes('3gpp')) return '3gp';
+  if (type.includes('mpeg')) return 'mp3';
+  if (type.includes('wav')) return 'wav';
+  if (type.includes('aac')) return 'aac';
+  return 'm4a';
+}
+
+export function formatFileSize(bytes) {
+  const size = Math.max(0, Number(bytes) || 0);
+  if (size < 1024) return `${Math.round(size)} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let value = size / 1024;
+  let index = 0;
+  while (value >= 1024 && index < units.length - 1) {
+    value /= 1024;
+    index += 1;
+  }
+  const rounded = value >= 100 ? Math.round(value) : Math.round(value * 10) / 10;
+  return `${rounded} ${units[index]}`;
+}
+
+export function attachmentKindLabel(kind) {
+  if (kind === 'video') return '视频';
+  if (kind === 'audio') return '录音';
+  if (kind === 'file') return '文件';
+  return '图片';
 }
 
 export function generateMediaId() {
@@ -318,29 +425,62 @@ function probeVideo(file) {
       video.removeAttribute('src');
       resolve(info);
     };
+    const timer = setTimeout(() => finish({ width: null, height: null, duration: null }), 10000);
     video.preload = 'metadata';
     video.muted = true;
     video.playsInline = true;
-    video.onloadedmetadata = () =>
+    video.onloadedmetadata = () => {
+      clearTimeout(timer);
       finish({
         width: video.videoWidth || null,
         height: video.videoHeight || null,
         duration: Number.isFinite(video.duration) ? video.duration : null,
       });
-    video.onerror = () => finish({ width: null, height: null, duration: null });
+    };
+    video.onerror = () => {
+      clearTimeout(timer);
+      finish({ width: null, height: null, duration: null });
+    };
     video.src = url;
   });
 }
 
+function probeAudio(file) {
+  return new Promise((resolve) => {
+    const url = URL.createObjectURL(file);
+    const audio = document.createElement('audio');
+    let settled = false;
+    const finish = (duration) => {
+      if (settled) return;
+      settled = true;
+      URL.revokeObjectURL(url);
+      audio.removeAttribute('src');
+      resolve(Number.isFinite(duration) ? duration : null);
+    };
+    const timer = setTimeout(() => finish(null), 10000);
+    audio.preload = 'metadata';
+    audio.onloadedmetadata = () => {
+      clearTimeout(timer);
+      finish(audio.duration);
+    };
+    audio.onerror = () => {
+      clearTimeout(timer);
+      finish(null);
+    };
+    audio.src = url;
+  });
+}
+
 /**
- * 处理用户选择或拍摄到的文件，返回可直接存入随记的附件元数据。
- * 图片和视频均保留原始文件，不做压缩或转码，只读取尺寸与时长用于展示。
+ * 处理用户选择或录制到的文件，返回可直接存入随记的附件元数据。
+ * 所有附件都保留原始文件，不做压缩或转码，只读取展示所需的尺寸与时长。
  */
 export async function prepareAttachment(file) {
-  if (!(file instanceof File) && !(file instanceof Blob)) throw new Error('媒体文件无效');
-  const type = String(file.type || '');
-  const kind = type.startsWith('video/') ? 'video' : type.startsWith('image/') ? 'image' : '';
-  if (!kind) throw new Error('只支持图片或视频文件');
+  if (!(file instanceof File) && !(file instanceof Blob)) throw new Error('附件文件无效');
+  const originalName = String(file.name || '');
+  const declaredType = String(file.type || '').toLowerCase();
+  const mime = declaredType || mimeFromName(originalName) || 'application/octet-stream';
+  const kind = kindFromMime(mime, originalName);
 
   let blob = file;
   let width = null;
@@ -348,34 +488,262 @@ export async function prepareAttachment(file) {
   let duration = null;
 
   if (kind === 'image') {
-    if (blob.size > MAX_IMAGE_BYTES) throw new Error('单张图片不能超过 100MB');
     const image = await loadImageElement(blob).catch(() => null);
     if (image) {
       width = image.naturalWidth || image.width || null;
       height = image.naturalHeight || image.height || null;
     }
-  } else {
-    if (blob.size > MAX_VIDEO_BYTES) throw new Error('单个视频不能超过 1GB，请换一个文件');
+  } else if (kind === 'video') {
     const info = await probeVideo(blob);
     width = info.width;
     height = info.height;
     duration = info.duration;
+  } else if (kind === 'audio') {
+    duration = await probeAudio(blob);
   }
 
-  const fallbackName = kind === 'video' ? `视频-${Date.now()}.mp4` : `图片-${Date.now()}.jpg`;
+  const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
+  const fallbackName =
+    kind === 'video'
+      ? `视频-${stamp}.mp4`
+      : kind === 'audio'
+        ? `录音-${stamp}.${extensionForMime(mime)}`
+        : kind === 'image'
+          ? `图片-${stamp}.jpg`
+          : `文件-${stamp}`;
   return {
     meta: {
       id: generateMediaId(),
       kind,
-      name: safeFileName(blob.name || file.name, fallbackName),
-      mime: blob.type || type || (kind === 'video' ? 'video/mp4' : 'image/jpeg'),
-      size: blob.size,
+      name: safeFileName(originalName, fallbackName),
+      mime: mime || defaultMime(kind),
+      size: Number(blob.size) || 0,
       width,
       height,
       duration: duration === null ? null : Math.round(duration * 10) / 10,
     },
     blob,
   };
+}
+
+export function canRecordAudio() {
+  return Boolean(
+    typeof navigator !== 'undefined' &&
+      navigator.mediaDevices &&
+      typeof navigator.mediaDevices.getUserMedia === 'function' &&
+      typeof MediaRecorder !== 'undefined'
+  );
+}
+
+function pickRecordingMime() {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return '';
+  }
+  return RECORDING_MIMES.find((type) => MediaRecorder.isTypeSupported(type)) || '';
+}
+
+export function recordingFileName(mime) {
+  const now = new Date();
+  const pad = (value) => String(value).padStart(2, '0');
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  return `录音-${stamp}.${extensionForMime(mime)}`;
+}
+
+/**
+ * 使用手机麦克风实时录音（MediaRecorder）。
+ * 返回的 stop() 会得到原始音频 Blob，不做任何压缩或转码。
+ */
+export async function startAudioRecording() {
+  if (!canRecordAudio()) throw new Error('当前设备不支持录音');
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (error) {
+    if (error && (error.name === 'NotAllowedError' || error.name === 'SecurityError')) {
+      throw new Error('请允许使用麦克风后再录音');
+    }
+    throw new Error('无法打开麦克风，请检查权限或稍后重试');
+  }
+
+  const mime = pickRecordingMime();
+  let recorder;
+  try {
+    recorder = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+  } catch (_) {
+    stream.getTracks().forEach((track) => track.stop());
+    throw new Error('无法启动录音，请稍后重试');
+  }
+
+  const chunks = [];
+  const startedAt = Date.now();
+  let settled = false;
+  let resolveStop;
+  let rejectStop;
+  const stopped = new Promise((resolve, reject) => {
+    resolveStop = resolve;
+    rejectStop = reject;
+  });
+  let cancelled = false;
+  let failure = null;
+
+  const cleanup = () => {
+    stream.getTracks().forEach((track) => {
+      try {
+        track.stop();
+      } catch (_) {
+        /* 忽略停止失败 */
+      }
+    });
+  };
+
+  const settle = (value) => {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    resolveStop(value);
+  };
+
+  recorder.ondataavailable = (event) => {
+    if (event.data && event.data.size) chunks.push(event.data);
+  };
+  recorder.onerror = (event) => {
+    failure = (event && event.error && event.error.message) || '录音失败';
+    if (!settled) {
+      settled = true;
+      cleanup();
+      rejectStop(new Error(failure));
+    }
+    if (recorder.state !== 'inactive') {
+      try {
+        recorder.stop();
+      } catch (_) {
+        /* 忽略停止失败 */
+      }
+    }
+  };
+  recorder.onstop = () => {
+    if (cancelled) {
+      settle(null);
+      return;
+    }
+    if (failure) return;
+    const type = recorder.mimeType || mime || 'audio/mp4';
+    const blob = new Blob(chunks, { type });
+    const duration = Math.max(0, Math.round((Date.now() - startedAt) / 100) / 10);
+    settle({ blob, mime: type, duration });
+  };
+
+  try {
+    recorder.start(RECORDING_CHUNK_MS);
+  } catch (_) {
+    cleanup();
+    throw new Error('无法启动录音，请稍后重试');
+  }
+  return {
+    get elapsed() {
+      return Math.max(0, (Date.now() - startedAt) / 1000);
+    },
+    get state() {
+      return recorder.state;
+    },
+    stop() {
+      if (recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch (_) {
+          settle(null);
+        }
+      }
+      return stopped;
+    },
+    cancel() {
+      cancelled = true;
+      if (recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch (_) {
+          settle(null);
+        }
+      }
+      return stopped;
+    },
+    dispose() {
+      cleanup();
+    },
+  };
+}
+
+function blobToBase64(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result || '');
+      const comma = text.indexOf(',');
+      resolve(comma >= 0 ? text.slice(comma + 1) : '');
+    };
+    reader.onerror = () => reject(reader.error || new Error('读取文件失败'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function parseBridgeJson(text, fallback) {
+  try {
+    return JSON.parse(String(text || '{}'));
+  } catch (_) {
+    throw new Error(fallback || '原生文件操作返回格式错误');
+  }
+}
+
+/**
+ * 把附件交给系统打开或保存到手机。
+ * APK 内通过原生桥接分块写入，避免大文件一次性塞进 JS 字符串。
+ */
+export async function exportBlob(blob, name, mime, mode = 'save') {
+  if (!(blob instanceof Blob)) throw new Error('附件数据无效');
+  const safeMime = String(mime || blob.type || 'application/octet-stream');
+  const fileName = safeFileName(name, '文件');
+  const bridge = window.FocusBoxNative;
+  if (bridge && typeof bridge.exportFileBegin === 'function') {
+    const begin = parseBridgeJson(bridge.exportFileBegin(fileName, safeMime), '无法导出文件');
+    if (!begin.ok || !begin.token) throw new Error(begin.error || '无法导出文件');
+    try {
+      const chunk = 192 * 1024;
+      for (let start = 0; start < blob.size; start += chunk) {
+        const part = blob.slice(start, Math.min(blob.size, start + chunk));
+        const base64 = await blobToBase64(part);
+        const result = parseBridgeJson(bridge.exportFileWrite(begin.token, base64), '写入文件失败');
+        if (!result.ok) throw new Error(result.error || '写入文件失败');
+      }
+      const end = parseBridgeJson(
+        bridge.exportFileEnd(begin.token, mode === 'open' ? 'open' : 'save'),
+        '导出文件失败'
+      );
+      if (!end.ok) throw new Error(end.error || '导出文件失败');
+      return 'native';
+    } catch (error) {
+      try {
+        bridge.exportFileAbort?.(begin.token);
+      } catch (_) {
+        /* 忽略清理失败 */
+      }
+      throw error;
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  if (mode === 'open') {
+    const win = window.open(url, '_blank', 'noopener');
+    if (win) return 'browser';
+  }
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = fileName;
+  link.rel = 'noopener';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 120000);
+  return 'browser';
 }
 
 export function attachmentMeta(attachment) {
