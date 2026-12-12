@@ -10,15 +10,23 @@ Android 应用完全离线，不需要服务器、不需要登录，也不会默
 
 ## 下载与安装
 
-最新安装包：
+Android 安装包：
 
 ```text
-release/focusbox-android-1.7.0.apk
+release/focusbox-android-1.8.0.apk
+```
+
+Windows 桌面安装包：
+
+```text
+release/focusbox-desktop-setup-1.8.0.exe
 ```
 
 把 APK 传到手机安装，允许「安装未知来源应用」即可。应用最低支持 Android 7.0（API 24）。
 
 安装后可以直接在「设置 → 应用更新」里检查 GitHub Releases 上的新版本，下载后由系统安装器覆盖安装，不需要再手动传 APK。覆盖安装不会清除本机数据。
+
+桌面安装包默认安装到当前用户的 C 盘目录，不需要管理员权限；安装后自动在登录 Windows 时启动，并可从开始菜单打开 `http://localhost:8130`。安装包未做商业代码签名，Windows 可能提示「未知发布者」，选择「仍要运行」即可。
 
 ## 功能特点
 
@@ -84,12 +92,21 @@ release/focusbox-android-1.7.0.apk
 
 ## 电脑浏览器与跨设备同步
 
-仓库自带一个不依赖额外 npm 包的桌面服务 `desktop/server.mjs`。它做两件事：
+Windows 桌面版提供安装包 `focusbox-desktop-setup-1.8.0.exe`。安装到当前用户的 C 盘目录后：
 
-1. 在电脑上提供与 APK 相同的网页界面，数据保存在 `data/focusbox-desktop-data.json`；
-2. 提供同源 WebDAV 代理，让浏览器可以访问你的网盘，并与手机同步。
+- 浏览器访问 `http://localhost:8130`；
+- 开机登录 Windows 后自动启动后台服务，不显示控制台窗口；
+- 自动检查 GitHub Releases，发现新版本后下载、校验 SHA-256、静默覆盖安装并重启；
+- 服务只监听 `127.0.0.1`，局域网其他设备默认访问不到；
+- 本机数据保存在 `%LOCALAPPDATA%\FocusBox\data`。
 
-运行（需要 Node 18+）：
+第一次使用时：
+
+1. 在「设置 → 网盘备份」填写与手机相同的 WebDAV 地址、账号、密码和备份目录；
+2. 点击「测试连接」；
+3. 打开「自动同步」，再点击「立即同步」。
+
+开发或调试也可以直接运行 Node 服务（需要 Node 18+）：
 
 ```powershell
 npm run desktop
@@ -97,11 +114,7 @@ npm run desktop
 node desktop/server.mjs --port 8130 --host 127.0.0.1
 ```
 
-然后打开终端提示的地址（默认 `http://127.0.0.1:8130`）。第一次使用时：
-
-1. 在「设置 → 网盘备份」填写与手机相同的 WebDAV 地址、账号、密码和备份目录；
-2. 点击「测试连接」；
-3. 打开「自动同步」，再点击「立即同步」。
+开发模式的数据保存在仓库的 `data/` 目录。
 
 手机和电脑会共用 `<备份目录>/sync/`：
 
@@ -157,10 +170,11 @@ node desktop/server.mjs --port 8130 --host 127.0.0.1
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File android\build.ps1
+powershell -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
 powershell -ExecutionPolicy Bypass -File scripts\publish-release.ps1
 ```
 
-发布脚本会读取 `AndroidManifest.xml` 中的版本号，创建 `v1.7.0` 形式的 Release，并上传 APK 与 SHA-256 校验文件；如果存在 `scripts/release-notes-v1.7.0.md`，会自动作为 Release 说明。请务必使用仓库内的 `android/keystore/focusbox.jks` 签名，否则系统会拒绝覆盖安装。
+发布脚本会读取 `AndroidManifest.xml` 中的版本号，创建 `v1.8.0` 形式的 Release，并上传 APK、Windows 桌面安装包及各自的 SHA-256 校验文件；如果存在 `scripts/release-notes-v1.8.0.md`，会自动作为 Release 说明。请务必使用仓库内的 `android/keystore/focusbox.jks` 签名，否则系统会拒绝覆盖安装。
 
 应用内更新只接受 `https://github.com/...` 的 APK 地址，并在安装前用 `PackageManager` 校验包名与版本号；不会自动静默安装，仍由用户在系统安装器中确认。
 
@@ -168,13 +182,17 @@ powershell -ExecutionPolicy Bypass -File scripts\publish-release.ps1
 
 - 文字数据与设置（Android）：WebView `localStorage` 中的 `focusbox.local.v2`。
 - 图片、视频、录音与文件附件（Android）：WebView IndexedDB 的 `focusbox-media / files`。
-- 文字数据与设置（桌面）：`data/focusbox-desktop-data.json`。
+- 文字数据与设置（桌面安装版）：`%LOCALAPPDATA%\FocusBox\data\focusbox-desktop-data.json`。
+- 文字数据与设置（桌面开发模式）：仓库下的 `data/focusbox-desktop-data.json`。
+- 桌面日志：`%LOCALAPPDATA%\FocusBox\data\logs\desktop.log`。
 - 桌面浏览器附件：浏览器 IndexedDB 的 `focusbox-media / files`。
 - WebDAV 配置：`localStorage` 中的 `focusbox.backup.webdav.v1`；同步开关与上次同步状态也保存在本机。
 - 系统提醒计划：原生 `SharedPreferences` 中的 `focusbox.reminders`，只保存未来几天的提醒时间与文案。
 - 应用声明 `android:allowBackup="false"`，系统云备份不会带走本机数据。卸载应用会删除全部本地数据，请先备份到网盘。
 
 ## 构建
+
+### Android
 
 需要 JDK 17、Android SDK Platform 34 与 Build Tools 34.0.0。仓库的 `.tools/` 目录可直接使用，也可以设置 `JAVA_HOME` / `ANDROID_SDK_ROOT`。
 
@@ -185,9 +203,26 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 输出：
 
 ```text
-release/focusbox-android-1.7.0.apk
-release/focusbox-android-1.7.0.apk.sha256
+release/focusbox-android-1.8.0.apk
+release/focusbox-android-1.8.0.apk.sha256
 ```
+
+### Windows 桌面安装包
+
+需要 Node 18+。首次构建会自动下载 esbuild、postject、rcedit 与 Inno Setup：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
+```
+
+输出：
+
+```text
+release/focusbox-desktop-setup-1.8.0.exe
+release/focusbox-desktop-setup-1.8.0.exe.sha256
+```
+
+安装包会把 Node 服务端打包成 `FocusBoxDesktop.exe`，设置为 Windows GUI 子系统，并写入当前用户的启动项。自动更新从 GitHub Releases 读取同版本号的桌面安装包和 SHA-256 文件。
 
 构建时会：
 

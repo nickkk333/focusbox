@@ -17,15 +17,17 @@
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
+import crypto from 'node:crypto';
+import { spawn } from 'node:child_process';
 import { Readable } from 'node:stream';
-import { fileURLToPath } from 'node:url';
+import { pipeline } from 'node:stream/promises';
 import { createLocalApi } from '../android/assets/bridge/local-api.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const ROOT = path.resolve(__dirname, '..');
-const PUBLIC_DIR = path.join(ROOT, 'public');
-const DATA_DIR = path.join(ROOT, 'data');
-const DATA_FILE = path.join(DATA_DIR, 'focusbox-desktop-data.json');
+const APP_VERSION = '1.8.0';
+const GITHUB_REPO = 'nickkk333/focusbox';
+const UPDATE_API =
+  process.env.FOCUSBOX_UPDATE_API ||
+  `https://api.github.com/repos/${GITHUB_REPO}/releases/latest`;
 
 const argv = process.argv.slice(2);
 function argValue(name, fallback) {
@@ -38,6 +40,76 @@ function argValue(name, fallback) {
 
 const PORT = Number(argValue('port', process.env.PORT || 8130)) || 8130;
 const HOST = argValue('host', process.env.HOST || '127.0.0.1');
+const SILENT = argv.includes('--silent') || process.env.FOCUSBOX_SILENT === '1';
+// SEA 打包后的 process.execPath 是安装目录里的 exe；开发环境则是 node.exe。
+const IS_PACKAGED =
+  process.env.FOCUSBOX_PACKAGED === '1' ||
+  !/^node(?:\.exe)?$/i.test(path.basename(process.execPath));
+const APP_DIR = IS_PACKAGED
+  ? path.dirname(process.execPath)
+  : process.env.FOCUSBOX_DEV_ROOT || process.cwd();
+const PUBLIC_DIR = path.join(APP_DIR, 'public');
+const DATA_DIR =
+  process.env.FOCUSBOX_DATA_DIR ||
+  (IS_PACKAGED
+    ? path.join(process.env.LOCALAPPDATA || APP_DIR, 'FocusBox', 'data')
+    : path.join(APP_DIR, 'data'));
+const DATA_FILE = path.join(DATA_DIR, 'focusbox-desktop-data.json');
+const LOG_DIR = path.join(DATA_DIR, 'logs');
+const LOG_FILE = path.join(LOG_DIR, 'desktop.log');
+const UPDATE_FILE = path.join(DATA_DIR, 'desktop-update.json');
+const APP_URL = `http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`;
+const SHOULD_OPEN = !SILENT && (IS_PACKAGED || argv.includes('--open'));
+
+/* -------------------------------------------------------------------------- */
+/* 日志                                                                        */
+/* -------------------------------------------------------------------------- */
+
+function writeLog(level, args) {
+  const text = `[${new Date().toISOString()}] ${level} ${args
+    .map((item) => {
+      if (item instanceof Error) return item.stack || item.message;
+      if (typeof item === 'string') return item;
+      try {
+        return JSON.stringify(item);
+      } catch (_) {
+        return String(item);
+      }
+    })
+    .join(' ')}`;
+  // GUI 子系统的 EXE 没有控制台，console 写入失败时只写日志文件。
+  if (!IS_PACKAGED || !SILENT) {
+    try {
+      console.log(text);
+    } catch (_) {
+      /* 忽略无控制台时的输出错误 */
+    }
+  }
+  try {
+    fs.mkdirSync(LOG_DIR, { recursive: true });
+    fs.appendFileSync(LOG_FILE, `${text}\n`);
+  } catch (_) {
+    /* 日志写入失败不影响服务 */
+  }
+}
+
+function log(...args) {
+  writeLog('INFO', args);
+}
+
+function logError(...args) {
+  writeLog('ERROR', args);
+}
+
+function prepareLogFile() {
+  try {
+    if (fs.statSync(LOG_FILE).size > 2 * 1024 * 1024) {
+      fs.writeFileSync(LOG_FILE, '');
+    }
+  } catch (_) {
+    /* 首次启动没有日志文件是正常的 */
+  }
+}
 
 /* -------------------------------------------------------------------------- */
 /* 数据存储                                                                    */
@@ -61,7 +133,7 @@ function persistStore() {
     }
     fs.writeFileSync(DATA_FILE, text, 'utf8');
   } catch (error) {
-    console.error('写入桌面数据失败：', error.message);
+    logError('写入桌面数据失败：', error.message);
   }
 }
 
@@ -80,6 +152,172 @@ const storage = {
 };
 
 const api = createLocalApi({ storage, seed: false });
+
+/* -------------------------------------------------------------------------- */
+/* 桌面版自动更新                                                              */
+/* -------------------------------------------------------------------------- */
+
+let updateState = {
+  status: 'idle',
+  checkedAt: '',
+  latestVersion: '',
+  setupName: '',
+  error: '',
+};
+let updateInProgress = false;
+
+function loadUpdateState() {
+  try {
+    const data = JSON.parse(fs.readFileSync(UPDATE_FILE, 'utf8'));
+    if (data && typeof data === 'object') updateState = { ...updateState, ...data };
+  } catch (_) {
+    /* 首次启动没有更新状态文件 */
+  }
+}
+
+function saveUpdateState(patch) {
+  updateState = { ...updateState, ...patch };
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    fs.writeFileSync(UPDATE_FILE, JSON.stringify(updateState), 'utf8');
+  } catch (error) {
+    logError('写入更新状态失败：', error.message);
+  }
+  return updateState;
+}
+
+function versionParts(value) {
+  return String(value || '')
+    .replace(/^v/i, '')
+    .split('-')[0]
+    .split('.')
+    .map((part) => Number.parseInt(part, 10) || 0);
+}
+
+function isNewerVersion(latest, current) {
+  const left = versionParts(latest);
+  const right = versionParts(current);
+  for (let index = 0; index < 3; index += 1) {
+    if ((left[index] || 0) !== (right[index] || 0)) {
+      return (left[index] || 0) > (right[index] || 0);
+    }
+  }
+  return false;
+}
+
+function sha256File(file) {
+  return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+}
+
+async function checkDesktopUpdate() {
+  if (!IS_PACKAGED || updateInProgress) return updateState;
+  updateInProgress = true;
+  const checkedAt = new Date().toISOString();
+  saveUpdateState({ status: 'checking', checkedAt, error: '' });
+  try {
+    const response = await fetch(UPDATE_API, {
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': `FocusBoxDesktop/${APP_VERSION}`,
+      },
+      signal: timeoutSignal(30000),
+    });
+    if (!response.ok) throw new Error(`GitHub 返回 HTTP ${response.status}`);
+    const release = await response.json();
+    const latest = String(release.tag_name || '').replace(/^v/i, '');
+    if (!latest) throw new Error('无法读取最新版本号');
+    if (!isNewerVersion(latest, APP_VERSION)) {
+      saveUpdateState({
+        status: 'latest',
+        checkedAt: new Date().toISOString(),
+        latestVersion: latest,
+        error: '',
+      });
+      return updateState;
+    }
+
+    const assets = Array.isArray(release.assets) ? release.assets : [];
+    const expectedName = `focusbox-desktop-setup-${latest}.exe`;
+    const asset =
+      assets.find((item) => item.name === expectedName) ||
+      assets.find((item) => /^focusbox-desktop-setup-.+\.exe$/i.test(item.name));
+    if (!asset) {
+      saveUpdateState({
+        status: 'no-package',
+        checkedAt: new Date().toISOString(),
+        latestVersion: latest,
+        error: '',
+      });
+      log('发现新版本', latest, '，但该 Release 没有桌面安装包，稍后再检查');
+      return updateState;
+    }
+
+    const updateDir = path.join(DATA_DIR, 'update');
+    fs.mkdirSync(updateDir, { recursive: true });
+    const setupPath = path.join(updateDir, asset.name);
+    const tempPath = `${setupPath}.part`;
+    saveUpdateState({
+      status: 'downloading',
+      checkedAt: new Date().toISOString(),
+      latestVersion: latest,
+      setupName: asset.name,
+      error: '',
+    });
+    log('发现桌面版新版本', latest, '，正在下载', asset.name);
+
+    const download = await fetch(asset.browser_download_url, {
+      headers: { 'User-Agent': `FocusBoxDesktop/${APP_VERSION}` },
+      signal: timeoutSignal(30 * 60 * 1000),
+    });
+    if (!download.ok) throw new Error(`下载安装包失败（HTTP ${download.status}）`);
+    fs.rmSync(tempPath, { force: true });
+    await pipeline(Readable.fromWeb(download.body), fs.createWriteStream(tempPath));
+
+    const shaAsset = assets.find((item) => item.name === `${asset.name}.sha256`);
+    if (shaAsset) {
+      const shaResponse = await fetch(shaAsset.browser_download_url, {
+        headers: { 'User-Agent': `FocusBoxDesktop/${APP_VERSION}` },
+        signal: timeoutSignal(30000),
+      });
+      if (shaResponse.ok) {
+        const text = await shaResponse.text();
+        const expected = String(text).trim().split(/\s+/)[0].toLowerCase();
+        const actual = sha256File(tempPath);
+        if (expected && expected !== actual) {
+          throw new Error('安装包 SHA-256 校验失败');
+        }
+      }
+    }
+
+    fs.rmSync(setupPath, { force: true });
+    fs.renameSync(tempPath, setupPath);
+    saveUpdateState({
+      status: 'installing',
+      checkedAt: new Date().toISOString(),
+      latestVersion: latest,
+      setupName: asset.name,
+      error: '',
+    });
+    log('桌面版安装包已准备好，正在静默安装', latest);
+    const child = spawn(setupPath, ['/S', '/AUTOUPDATE=1'], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+    setTimeout(() => process.exit(0), 1800);
+    return updateState;
+  } catch (error) {
+    logError('桌面版自动更新失败：', error.message);
+    return saveUpdateState({
+      status: 'error',
+      checkedAt: new Date().toISOString(),
+      error: error.message,
+    });
+  } finally {
+    updateInProgress = false;
+  }
+}
 
 /* -------------------------------------------------------------------------- */
 /* 工具                                                                        */
@@ -164,6 +402,39 @@ function timeoutSignal(ms = 10 * 60 * 1000) {
     return AbortSignal.timeout(ms);
   }
   return undefined;
+}
+
+function openBrowser(url) {
+  try {
+    const command =
+      process.platform === 'win32'
+        ? 'rundll32.exe'
+        : process.platform === 'darwin'
+          ? 'open'
+          : 'xdg-open';
+    const args = process.platform === 'win32' ? ['url.dll,FileProtocolHandler', url] : [url];
+    const child = spawn(command, args, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    child.unref();
+  } catch (error) {
+    logError('打开浏览器失败：', error.message);
+  }
+}
+
+async function isAlreadyRunning() {
+  try {
+    const response = await fetch(`${APP_URL}/api/desktop/status`, {
+      signal: timeoutSignal(1500),
+    });
+    if (!response.ok) return false;
+    const data = await response.json();
+    return data?.app === 'focusbox-desktop';
+  } catch (_) {
+    return false;
+  }
 }
 
 /* -------------------------------------------------------------------------- */
@@ -353,6 +624,21 @@ const server = http.createServer(async (req, res) => {
       await handleWebdavDownload(req, res, url);
       return;
     }
+    if (url.pathname === '/api/desktop/status') {
+      sendJson(res, 200, {
+        app: 'focusbox-desktop',
+        version: APP_VERSION,
+        packaged: IS_PACKAGED,
+        dataDir: DATA_DIR,
+        update: updateState,
+      });
+      return;
+    }
+    if (url.pathname === '/api/desktop/update/check' && req.method === 'POST') {
+      checkDesktopUpdate().catch(() => {});
+      sendJson(res, 202, { ok: true, status: updateState.status });
+      return;
+    }
     if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
       await handleApi(req, res, url);
       return;
@@ -368,18 +654,63 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, HOST, () => {
-  const hostLabel = HOST === '0.0.0.0' ? '本机所有网卡' : HOST;
-  console.log('');
-  console.log('专注盒子 桌面版已启动');
-  console.log(`  访问地址：http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`);
-  console.log(`  监听地址：${hostLabel}:${PORT}`);
-  console.log(`  数据文件：${DATA_FILE}`);
-  console.log('');
-  console.log('第一次使用：打开上面的地址，在「设置 → 网盘备份」填写 WebDAV，');
-  console.log('启用「跨设备同步」并点击「立即同步」，即可与手机交换数据。');
-  console.log('按 Ctrl+C 停止服务。');
-  console.log('');
+server.on('error', (error) => {
+  if (error?.code === 'EADDRINUSE') {
+    logError(`端口 ${PORT} 已被占用，可能已有另一个 FocusBox 桌面版在运行`);
+    if (SHOULD_OPEN) openBrowser(APP_URL);
+    if (IS_PACKAGED) setTimeout(() => process.exit(1), 800);
+    return;
+  }
+  logError('桌面服务错误：', error?.message || error);
+});
+
+async function main() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+  prepareLogFile();
+  loadUpdateState();
+
+  if (await isAlreadyRunning()) {
+    log('FocusBox 桌面版已在运行，直接打开浏览器');
+    if (SHOULD_OPEN) openBrowser(APP_URL);
+    return;
+  }
+
+  server.listen(PORT, HOST, () => {
+    const hostLabel = HOST === '0.0.0.0' ? '本机所有网卡' : HOST;
+    log('');
+    log('专注盒子 桌面版已启动');
+    log(`  版本：${APP_VERSION}${IS_PACKAGED ? '（安装版）' : '（开发模式）'}`);
+    log(`  访问地址：${APP_URL}`);
+    log(`  监听地址：${hostLabel}:${PORT}`);
+    log(`  数据文件：${DATA_FILE}`);
+    log(`  日志文件：${LOG_FILE}`);
+    log('');
+    log('第一次使用：打开上面的地址，在「设置 → 网盘备份」填写 WebDAV，');
+    log('启用「跨设备同步」并点击「立即同步」，即可与手机交换数据。');
+    log('');
+
+    if (SHOULD_OPEN) {
+      setTimeout(() => openBrowser(APP_URL), 250);
+    }
+
+    if (IS_PACKAGED) {
+      // 启动后延迟检查，避免和首次打开页面争抢网络；之后每 6 小时检查一次。
+      const firstDelay = Number(process.env.FOCUSBOX_UPDATE_DELAY_MS || 45000) || 45000;
+      const first = setTimeout(() => {
+        checkDesktopUpdate().catch(() => {});
+      }, firstDelay);
+      first.unref();
+      const timer = setInterval(() => {
+        checkDesktopUpdate().catch(() => {});
+      }, 6 * 60 * 60 * 1000);
+      timer.unref();
+    }
+  });
+}
+
+main().catch((error) => {
+  logError('桌面版启动失败：', error);
+  process.exitCode = 1;
 });
 
 function shutdown() {

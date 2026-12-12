@@ -1,25 +1,41 @@
 # FocusBox 桌面版
 
-在电脑浏览器里使用与 Android APK 相同的界面，并通过 WebDAV 与手机增量同步。
+在 Windows 电脑上安装后在浏览器访问 `http://localhost:8130`，界面与 Android APK 相同，并通过 WebDAV 与手机增量同步。
 
-## 运行
+## 安装版
 
-需要 Node 18 或更高版本，不需要安装任何 npm 依赖。
+从 GitHub Releases 下载：
 
-```powershell
-npm run desktop
+```text
+focusbox-desktop-setup-1.8.0.exe
 ```
 
-或者指定端口和监听地址：
+双击安装即可。安装包未做商业代码签名，Windows 可能提示「未知发布者」，选择「仍要运行」即可。默认安装到：
 
-```powershell
-node desktop/server.mjs --port 8130 --host 127.0.0.1
+```text
+C:\Users\<用户名>\AppData\Local\Programs\FocusBox
 ```
 
-打开终端提示的地址（默认 `http://127.0.0.1:8130`）。
+安装过程不需要管理员权限。安装完成后：
 
-默认只监听 `127.0.0.1`，局域网里的其他设备访问不到。确实需要时可以使用
-`--host 0.0.0.0`，并自行处理防火墙与访问安全。
+- 浏览器会自动打开 `http://localhost:8130`；
+- 开始菜单会出现「FocusBox Desktop」；
+- 登录 Windows 后会自动启动后台服务，不弹控制台窗口；
+- 程序每 6 小时检查一次 GitHub Releases，也可以在启动 45 秒后自动检查；发现新版本会下载安装包、校验 SHA-256、静默覆盖安装并重启服务。
+
+本机数据保存在：
+
+```text
+C:\Users\<用户名>\AppData\Local\FocusBox\data
+```
+
+日志：
+
+```text
+C:\Users\<用户名>\AppData\Local\FocusBox\data\logs\desktop.log
+```
+
+卸载程序会停止后台服务并删除安装目录，但**不会删除本机数据**，方便以后重装后继续使用。需要彻底清理时，手动删除上面的 `FocusBox` 数据目录。
 
 ## 第一次同步
 
@@ -28,15 +44,34 @@ node desktop/server.mjs --port 8130 --host 127.0.0.1
 3. 在电脑端打开「自动同步」并点击「立即同步」；手机会在下次打开应用或写入数据后自动同步。
 4. 首次同步会把一端已有的数据合并到另一端；之后按记录增量同步。
 
-## 数据位置
+## 开发模式
 
-- 文本记录与设置：`data/focusbox-desktop-data.json`
-- 附件：浏览器 IndexedDB 的 `focusbox-media / files`
-- 云端同步状态：`<备份目录>/sync/state.json`
-- 云端附件：`<备份目录>/sync/media/<附件ID>`
+需要 Node 18 或更高版本，不需要安装任何 npm 依赖：
 
-`data/` 已加入 `.gitignore`。升级或重装桌面版不会删除它；浏览器清理站点数据会删除附件，
-但下一次同步可以从 WebDAV 重新下载。
+```powershell
+npm run desktop
+# 或
+node desktop/server.mjs --port 8130 --host 127.0.0.1
+```
+
+开发模式的数据保存在仓库的 `data/` 目录，不会使用安装版的数据目录。
+
+## 构建安装包
+
+需要 Node 18+。首次构建会自动下载 esbuild / postject / rcedit 和 Inno Setup：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
+```
+
+输出：
+
+```text
+release/focusbox-desktop-setup-1.8.0.exe
+release/focusbox-desktop-setup-1.8.0.exe.sha256
+```
+
+安装包使用 Node SEA 把服务端打包成 `FocusBoxDesktop.exe`，并设置为 Windows GUI 子系统，因此开机自启时不会出现黑色控制台窗口。
 
 ## 同步规则
 
@@ -47,6 +82,7 @@ node desktop/server.mjs --port 8130 --host 127.0.0.1
 
 ## 安全说明
 
-- 桌面服务只在本机提供同源代理，WebDAV 账号密码保存在浏览器 `localStorage`，不会写入 `data/` 或云端同步文件。
-- 通过 `--host 0.0.0.0` 暴露到局域网后，任何能访问该端口的人都能打开界面并读取本地数据；请只在可信网络中使用。
-- WebDAV 建议使用有效 HTTPS 证书；局域网可以临时使用 `http://`。
+- 桌面服务只监听 `127.0.0.1`，局域网内其他设备默认访问不到。
+- WebDAV 账号密码保存在浏览器 `localStorage`，不会写入 `data/` 或云端同步文件。
+- 自动更新只从本仓库的 GitHub Releases 下载安装包，并校验 SHA-256。
+- 如果手动使用 `--host 0.0.0.0` 暴露到局域网，任何能访问该端口的人都能打开界面并读取本地数据；请只在可信网络中使用。

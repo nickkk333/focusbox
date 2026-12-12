@@ -34,6 +34,17 @@ if (-not (Test-Path $ApkPath)) {
     throw "APK not found: $ApkPath. Run android\build.ps1 first."
 }
 
+$DesktopSetupPath = Join-Path $RepoDir "release\focusbox-desktop-setup-$Version.exe"
+$DesktopShaPath = "$DesktopSetupPath.sha256"
+$Assets = @($ApkPath)
+if (Test-Path $ShaPath) { $Assets += $ShaPath }
+if (Test-Path $DesktopSetupPath) {
+    $Assets += $DesktopSetupPath
+    if (Test-Path $DesktopShaPath) { $Assets += $DesktopShaPath }
+} else {
+    Write-Warning "Desktop installer not found: $DesktopSetupPath. Release will contain Android assets only."
+}
+
 $gh = Get-Command gh -ErrorAction SilentlyContinue
 if (-not $gh) { throw "GitHub CLI (gh) is required. Install it and run 'gh auth login'." }
 
@@ -44,11 +55,9 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "gh release list failed" }
     if ($existingTags -contains $Tag) {
         Write-Host "Release $Tag exists, uploading assets with --clobber ..."
-        gh release upload $Tag $ApkPath --clobber
-        if ($LASTEXITCODE -ne 0) { throw "gh release upload failed" }
-        if (Test-Path $ShaPath) {
-            gh release upload $Tag $ShaPath --clobber
-            if ($LASTEXITCODE -ne 0) { throw "gh release upload (sha256) failed" }
+        foreach ($asset in $Assets) {
+            gh release upload $Tag $asset --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed: $asset" }
         }
         if (-not [string]::IsNullOrWhiteSpace($NotesFile)) {
             gh release edit $Tag --notes-file $NotesFile
@@ -57,9 +66,7 @@ try {
         }
         if ($LASTEXITCODE -ne 0) { throw "gh release edit failed" }
     } else {
-        $assets = @($ApkPath)
-        if (Test-Path $ShaPath) { $assets += $ShaPath }
-        $createArgs = @($Tag) + $assets + @("--title", "专注盒子 $Version", "--target", "main")
+        $createArgs = @($Tag) + $Assets + @("--title", "专注盒子 $Version", "--target", "main")
         if (-not [string]::IsNullOrWhiteSpace($NotesFile)) {
             $createArgs += @("--notes-file", $NotesFile)
         } else {
