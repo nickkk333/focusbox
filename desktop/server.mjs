@@ -58,7 +58,9 @@ const DATA_FILE = path.join(DATA_DIR, 'focusbox-desktop-data.json');
 const LOG_DIR = path.join(DATA_DIR, 'logs');
 const LOG_FILE = path.join(LOG_DIR, 'desktop.log');
 const UPDATE_FILE = path.join(DATA_DIR, 'desktop-update.json');
-const APP_URL = `http://${HOST === '0.0.0.0' ? '127.0.0.1' : HOST}:${PORT}`;
+const BROWSER_HOST =
+  HOST === '0.0.0.0' ? '127.0.0.1' : HOST === '127.0.0.1' ? 'localhost' : HOST;
+const APP_URL = `http://${BROWSER_HOST}:${PORT}`;
 const SHOULD_OPEN = !SILENT && (IS_PACKAGED || argv.includes('--open'));
 
 /* -------------------------------------------------------------------------- */
