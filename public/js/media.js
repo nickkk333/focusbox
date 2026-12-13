@@ -526,13 +526,91 @@ export async function prepareAttachment(file) {
   };
 }
 
+let desktopStatusPromise = null;
+
+function isDesktopPage() {
+  return typeof window !== 'undefined' && Boolean(window.__FOCUSBOX_DESKTOP__);
+}
+
+function desktopStatus() {
+  if (!isDesktopPage()) return Promise.resolve(null);
+  if (!desktopStatusPromise) {
+    desktopStatusPromise = fetch('/api/desktop/status', { cache: 'no-store' })
+      .then((response) => (response.ok ? response.json() : null))
+      .catch(() => null);
+  }
+  return desktopStatusPromise;
+}
+
 export function canRecordAudio() {
+  if (isDesktopPage()) return true;
   return Boolean(
     typeof navigator !== 'undefined' &&
       navigator.mediaDevices &&
       typeof navigator.mediaDevices.getUserMedia === 'function' &&
       typeof MediaRecorder !== 'undefined'
   );
+}
+
+function browserRecordingError(error) {
+  const name = error && error.name;
+  if (name === 'NotAllowedError' || name === 'SecurityError') {
+    return '麦克风权限被拒绝。请点击浏览器地址栏左侧的图标，允许本站使用麦克风；同时确认 Windows「设置 → 隐私和安全性 → 麦克风」已允许桌面应用访问。';
+  }
+  if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
+    return '未检测到麦克风，请连接麦克风后重试';
+  }
+  if (name === 'NotReadableError' || name === 'TrackStartError') {
+    return '麦克风被其他程序占用，请关闭占用麦克风的程序后重试';
+  }
+  if (name === 'OverconstrainedError') {
+    return '当前麦克风不支持录音，请更换设备后重试';
+  }
+  return '无法打开麦克风，请检查权限或稍后重试';
+}
+
+async function postDesktopRecording(action, payload) {
+  const response = await fetch(`/api/desktop/recording/${action}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {}),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || '录音失败');
+  return data;
+}
+
+/** 桌面版通过本地服务使用系统默认麦克风录音，不依赖浏览器的麦克风授权。 */
+async function startDesktopRecording() {
+  const started = await postDesktopRecording('start');
+  const startedAt = Date.now();
+  return {
+    get elapsed() {
+      return Math.max(0, (Date.now() - startedAt) / 1000);
+    },
+    get state() {
+      return 'recording';
+    },
+    async stop() {
+      const result = await postDesktopRecording('stop', { id: started.id });
+      const response = await fetch(result.url, { cache: 'no-store' });
+      if (!response.ok) throw new Error('无法读取录音文件');
+      const blob = await response.blob();
+      return {
+        blob,
+        mime: result.mime || 'audio/wav',
+        duration: Number(result.duration) || 0,
+      };
+    },
+    async cancel() {
+      try {
+        await postDesktopRecording('cancel', { id: started.id });
+      } catch (_) {
+        /* 取消失败时后端会在退出时清理临时文件 */
+      }
+      return null;
+    },
+  };
 }
 
 function pickRecordingMime() {
@@ -554,15 +632,25 @@ export function recordingFileName(mime) {
  * 返回的 stop() 会得到原始音频 Blob，不做任何压缩或转码。
  */
 export async function startAudioRecording() {
-  if (!canRecordAudio()) throw new Error('当前设备不支持录音');
+  if (isDesktopPage()) {
+    const status = await desktopStatus();
+    if (status && status.nativeRecording) return startDesktopRecording();
+  }
+  return startBrowserRecording();
+}
+
+async function startBrowserRecording() {
+  const supported =
+    typeof navigator !== 'undefined' &&
+    navigator.mediaDevices &&
+    typeof navigator.mediaDevices.getUserMedia === 'function' &&
+    typeof MediaRecorder !== 'undefined';
+  if (!supported) throw new Error('当前设备不支持录音');
   let stream;
   try {
     stream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch (error) {
-    if (error && (error.name === 'NotAllowedError' || error.name === 'SecurityError')) {
-      throw new Error('请允许使用麦克风后再录音');
-    }
-    throw new Error('无法打开麦克风，请检查权限或稍后重试');
+    throw new Error(browserRecordingError(error));
   }
 
   const mime = pickRecordingMime();

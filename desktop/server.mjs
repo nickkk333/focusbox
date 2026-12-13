@@ -23,7 +23,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createLocalApi } from '../android/assets/bridge/local-api.js';
 
-const APP_VERSION = '1.8.0';
+const APP_VERSION = '1.8.1';
 const GITHUB_REPO = 'nickkk333/focusbox';
 const UPDATE_API =
   process.env.FOCUSBOX_UPDATE_API ||
@@ -62,6 +62,9 @@ const BROWSER_HOST =
   HOST === '0.0.0.0' ? '127.0.0.1' : HOST === '127.0.0.1' ? 'localhost' : HOST;
 const APP_URL = `http://${BROWSER_HOST}:${PORT}`;
 const SHOULD_OPEN = !SILENT && (IS_PACKAGED || argv.includes('--open'));
+const NATIVE_TRAY =
+  process.env.FOCUSBOX_TRAY_EXE || path.join(APP_DIR, 'FocusBoxTray.exe');
+const RECORDING_DIR = path.join(DATA_DIR, 'recordings');
 
 /* -------------------------------------------------------------------------- */
 /* 日志                                                                        */
@@ -319,6 +322,224 @@ async function checkDesktopUpdate() {
   } finally {
     updateInProgress = false;
   }
+}
+
+/* -------------------------------------------------------------------------- */
+/* 桌面版原生录音（不依赖浏览器的麦克风权限）                                  */
+/* -------------------------------------------------------------------------- */
+
+let activeRecording = null;
+
+function nativeRecordingAvailable() {
+  try {
+    return fs.statSync(NATIVE_TRAY).isFile();
+  } catch (_) {
+    return false;
+  }
+}
+
+function cleanupRecordingDir() {
+  try {
+    fs.rmSync(RECORDING_DIR, { recursive: true, force: true });
+  } catch (_) {
+    /* 清理失败不影响启动 */
+  }
+}
+
+function recordingFileName() {
+  const now = new Date();
+  const pad = (value) => String(value).padStart(2, '0');
+  return `录音-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}.wav`;
+}
+
+function nativeRecordingError(code, stderr) {
+  const messages = {
+    2: '未检测到麦克风，请连接麦克风后重试',
+    3: '麦克风被其他程序占用，请关闭占用麦克风的程序后重试',
+    4: '无法打开麦克风，请检查 Windows 的麦克风权限设置',
+    5: '无法保存录音文件',
+  };
+  const message =
+    messages[code] ||
+    String(stderr || '').trim() ||
+    '无法打开麦克风，请检查 Windows 的麦克风权限设置';
+  const error = new Error(message.replace(/^[^:：]+[:：]\s*/, ''));
+  error.status = 500;
+  return error;
+}
+
+function waitForExit(child, timeoutMs) {
+  if (child.exitCode !== null) return Promise.resolve(child.exitCode);
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch (_) {
+        /* 进程可能已经退出 */
+      }
+      resolve(-1);
+    }, timeoutMs);
+    child.once('exit', (code) => {
+      clearTimeout(timer);
+      resolve(code);
+    });
+  });
+}
+
+async function startNativeRecording() {
+  if (!nativeRecordingAvailable()) {
+    const error = new Error('桌面录音组件未安装，请重新安装 FocusBox 桌面版');
+    error.status = 503;
+    throw error;
+  }
+  if (activeRecording) {
+    const error = new Error('已有录音正在进行，请先结束当前录音');
+    error.status = 409;
+    throw error;
+  }
+
+  fs.mkdirSync(RECORDING_DIR, { recursive: true });
+  const id = crypto.randomUUID();
+  const file = path.join(RECORDING_DIR, `${id}.wav`);
+  const child = spawn(NATIVE_TRAY, ['--record', file], {
+    cwd: APP_DIR,
+    windowsHide: true,
+    stdio: ['pipe', 'pipe', 'pipe'],
+  });
+
+  let stderr = '';
+  child.stderr.on('data', (chunk) => {
+    stderr += chunk;
+  });
+
+  await new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (callback, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      callback(value);
+    };
+    const timer = setTimeout(() => {
+      finish(reject, new Error('录音启动超时，请稍后重试'));
+    }, 8000);
+    child.stdout.on('data', (chunk) => {
+      if (String(chunk).includes('READY')) finish(resolve);
+    });
+    child.once('error', (error) => finish(reject, error));
+    child.once('exit', (code) => finish(reject, nativeRecordingError(code, stderr)));
+  }).catch((error) => {
+    try {
+      child.kill();
+    } catch (_) {
+      /* 进程可能已经退出 */
+    }
+    if (!error.status) error.status = 500;
+    throw error;
+  });
+
+  const session = {
+    id,
+    file,
+    child,
+    stderr: () => stderr,
+    startedAt: Date.now(),
+  };
+  activeRecording = session;
+  child.once('exit', () => {
+    if (activeRecording === session) session.exited = true;
+  });
+  log('开始桌面原生录音：', id);
+  return { id, mime: 'audio/wav' };
+}
+
+async function stopNativeRecording(id) {
+  const session = activeRecording;
+  if (!session || session.id !== id) {
+    const error = new Error('没有找到正在进行的录音');
+    error.status = 404;
+    throw error;
+  }
+  activeRecording = null;
+
+  try {
+    session.child.stdin.write('stop\n');
+    session.child.stdin.end();
+  } catch (_) {
+    /* 进程可能已经退出 */
+  }
+
+  const code = await waitForExit(session.child, 10000);
+  if (code !== 0) throw nativeRecordingError(code, session.stderr());
+
+  let stat = null;
+  try {
+    stat = fs.statSync(session.file);
+  } catch (_) {
+    stat = null;
+  }
+  if (!stat || stat.size <= 44) {
+    fs.rmSync(session.file, { force: true });
+    const error = new Error('没有录到声音，请检查麦克风是否被静音');
+    error.status = 500;
+    throw error;
+  }
+
+  const duration = Math.round(((stat.size - 44) / 88200) * 10) / 10;
+  log('桌面原生录音完成：', id, `${duration}s`, `${stat.size} bytes`);
+  return {
+    ok: true,
+    id,
+    url: `/api/desktop/recording/file/${id}`,
+    mime: 'audio/wav',
+    size: stat.size,
+    duration,
+    name: recordingFileName(),
+  };
+}
+
+function cancelNativeRecording(id) {
+  const session = activeRecording;
+  if (session && session.id === id) {
+    activeRecording = null;
+    try {
+      session.child.stdin.write('stop\n');
+      session.child.stdin.end();
+    } catch (_) {
+      /* 进程可能已经退出 */
+    }
+    waitForExit(session.child, 5000)
+      .catch(() => {})
+      .finally(() => fs.rmSync(session.file, { force: true }));
+  } else {
+    fs.rmSync(path.join(RECORDING_DIR, `${id}.wav`), { force: true });
+  }
+}
+
+function serveRecordingFile(req, res, url) {
+  const match = /^\/api\/desktop\/recording\/file\/([0-9a-f-]{36})$/.exec(url.pathname);
+  const file = match ? path.join(RECORDING_DIR, `${match[1]}.wav`) : '';
+  let stat = null;
+  try {
+    stat = file ? fs.statSync(file) : null;
+  } catch (_) {
+    stat = null;
+  }
+  if (!stat || !stat.isFile()) {
+    sendJson(res, 404, { error: '录音文件不存在或已被清理' });
+    return;
+  }
+  res.writeHead(200, {
+    'Content-Type': 'audio/wav',
+    'Content-Length': stat.size,
+    'Cache-Control': 'no-store',
+  });
+  const stream = fs.createReadStream(file);
+  stream.pipe(res);
+  res.on('finish', () => {
+    // 留出一点时间供页面重试读取，然后删除临时文件。
+    setTimeout(() => fs.rmSync(file, { force: true }), 60000);
+  });
 }
 
 /* -------------------------------------------------------------------------- */
@@ -585,6 +806,25 @@ function serveStatic(req, res, url) {
     return;
   }
   const type = MIME_TYPES[path.extname(target).toLowerCase()] || 'application/octet-stream';
+  if (pathname === '/index.html') {
+    // 告诉前端当前运行在桌面版中，录音等能力可以走本地服务，免去浏览器麦克风授权。
+    let html = fs.readFileSync(target, 'utf8');
+    const config = JSON.stringify({
+      version: APP_VERSION,
+      nativeRecording: nativeRecordingAvailable(),
+    });
+    html = html.replace(
+      /<head(\s[^>]*)?>/i,
+      (match) => `${match}\n    <script>window.__FOCUSBOX_DESKTOP__ = ${config};</script>`
+    );
+    res.writeHead(200, {
+      'Content-Type': type,
+      'Cache-Control': 'no-store',
+      'Content-Length': Buffer.byteLength(html),
+    });
+    res.end(html);
+    return;
+  }
   res.writeHead(200, {
     'Content-Type': type,
     'Cache-Control': 'no-store',
@@ -632,8 +872,51 @@ const server = http.createServer(async (req, res) => {
         version: APP_VERSION,
         packaged: IS_PACKAGED,
         dataDir: DATA_DIR,
+        nativeRecording: nativeRecordingAvailable(),
+        recording: Boolean(activeRecording),
         update: updateState,
       });
+      return;
+    }
+    if (url.pathname === '/api/desktop/shutdown' && req.method === 'POST') {
+      if (String(req.headers['x-focusbox-tray'] || '') !== '1') {
+        sendJson(res, 403, { error: '不允许的请求' });
+        return;
+      }
+      sendJson(res, 200, { ok: true });
+      setTimeout(() => process.exit(0), 200);
+      return;
+    }
+    if (url.pathname === '/api/desktop/recording/start' && req.method === 'POST') {
+      try {
+        await readJson(req);
+        sendJson(res, 200, await startNativeRecording());
+      } catch (error) {
+        sendJson(res, error.status || 500, { error: error.message });
+      }
+      return;
+    }
+    if (url.pathname === '/api/desktop/recording/stop' && req.method === 'POST') {
+      try {
+        const payload = await readJson(req);
+        sendJson(res, 200, await stopNativeRecording(String(payload.id || '')));
+      } catch (error) {
+        sendJson(res, error.status || 500, { error: error.message });
+      }
+      return;
+    }
+    if (url.pathname === '/api/desktop/recording/cancel' && req.method === 'POST') {
+      try {
+        const payload = await readJson(req);
+        cancelNativeRecording(String(payload.id || ''));
+        sendJson(res, 200, { ok: true });
+      } catch (error) {
+        sendJson(res, 500, { error: error.message });
+      }
+      return;
+    }
+    if (url.pathname.startsWith('/api/desktop/recording/file/') && req.method === 'GET') {
+      serveRecordingFile(req, res, url);
       return;
     }
     if (url.pathname === '/api/desktop/update/check' && req.method === 'POST') {
@@ -670,6 +953,11 @@ async function main() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   prepareLogFile();
   loadUpdateState();
+  // 上次进程可能在自动更新安装途中退出，重启后不要把「正在安装」当成仍然有效。
+  if (['checking', 'downloading', 'installing'].includes(updateState.status)) {
+    saveUpdateState({ status: 'idle', error: '' });
+  }
+  cleanupRecordingDir();
 
   if (await isAlreadyRunning()) {
     log('FocusBox 桌面版已在运行，直接打开浏览器');

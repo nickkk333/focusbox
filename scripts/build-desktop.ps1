@@ -141,8 +141,22 @@ Write-Host "Setting Windows GUI subsystem..."
 & node (Join-Path $ScriptDir "patch-pe-subsystem.cjs") $ExePath
 if ($LASTEXITCODE -ne 0) { throw "patch-pe-subsystem failed" }
 
+Write-Host "Building tray and native audio helper..."
+$Csc = Join-Path $env:WINDIR "Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+if (-not (Test-Path $Csc)) {
+    $Csc = Join-Path $env:WINDIR "Microsoft.NET\Framework\v4.0.30319\csc.exe"
+}
+if (-not (Test-Path $Csc)) { throw "找不到 .NET Framework csc.exe，无法编译托盘程序" }
+$TrayExe = Join-Path $BuildDir "FocusBoxTray.exe"
+& $Csc /nologo /target:winexe /optimize+ /win32icon:$IconPath /out:$TrayExe `
+    /reference:System.dll /reference:System.Core.dll /reference:System.Drawing.dll `
+    /reference:System.Windows.Forms.dll /reference:System.Net.Http.dll `
+    (Join-Path $RepoDir "desktop\tray.cs")
+if ($LASTEXITCODE -ne 0 -or -not (Test-Path $TrayExe)) { throw "FocusBoxTray.exe 编译失败" }
+
 Write-Host "Staging installation files..."
 Copy-Item $ExePath (Join-Path $StageDir "FocusBoxDesktop.exe") -Force
+Copy-Item $TrayExe (Join-Path $StageDir "FocusBoxTray.exe") -Force
 Copy-Item (Join-Path $RepoDir "LICENSE") (Join-Path $StageDir "LICENSE") -Force
 $publicStage = Join-Path $StageDir "public"
 New-Item -ItemType Directory -Force -Path $publicStage | Out-Null
@@ -164,7 +178,11 @@ FocusBox Desktop $Version
 日志：
 %LOCALAPPDATA%\FocusBox\data\logs\desktop.log
 
-程序会在登录 Windows 后自动启动。卸载程序不会删除本机数据。
+程序会在登录 Windows 后自动启动，并在任务栏通知区域显示「专注盒子」图标。
+Windows 11 默认把新图标收进 ^ 隐藏图标区，可以拖到任务栏上固定显示。
+随记录音使用 Windows 默认麦克风，由本地服务录制，不需要浏览器麦克风授权。
+
+卸载程序不会删除本机数据。
 "@
 [IO.File]::WriteAllText(
     (Join-Path $StageDir "README.txt"),

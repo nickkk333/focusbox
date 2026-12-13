@@ -7,7 +7,7 @@
 从 GitHub Releases 下载：
 
 ```text
-focusbox-desktop-setup-1.8.0.exe
+focusbox-desktop-setup-1.8.1.exe
 ```
 
 双击安装即可。安装包未做商业代码签名，Windows 可能提示「未知发布者」，选择「仍要运行」即可。默认安装到：
@@ -21,6 +21,8 @@ C:\Users\<用户名>\AppData\Local\Programs\FocusBox
 - 浏览器会自动打开 `http://localhost:8130`；
 - 开始菜单会出现「FocusBox Desktop」；
 - 登录 Windows 后会自动启动后台服务，不弹控制台窗口；
+- 任务栏通知区域会出现「专注盒子」图标，双击打开页面，右键可以打开数据目录、重启服务或退出。Windows 11 默认把新图标收进 `^` 隐藏图标区，可以把它拖到任务栏上固定显示；
+- 随记录音使用 Windows 默认麦克风，由本地服务直接录制，不需要浏览器麦克风授权；
 - 程序每 6 小时检查一次 GitHub Releases，也可以在启动 45 秒后自动检查；发现新版本会下载安装包、校验 SHA-256、静默覆盖安装并重启服务。
 
 本机数据保存在：
@@ -67,8 +69,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
 输出：
 
 ```text
-release/focusbox-desktop-setup-1.8.0.exe
-release/focusbox-desktop-setup-1.8.0.exe.sha256
+release/focusbox-desktop-setup-1.8.1.exe
+release/focusbox-desktop-setup-1.8.1.exe.sha256
 ```
 
 安装包使用 Node SEA 把服务端打包成 `FocusBoxDesktop.exe`，并设置为 Windows GUI 子系统，因此开机自启时不会出现黑色控制台窗口。
