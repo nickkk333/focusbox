@@ -552,21 +552,32 @@ export function canRecordAudio() {
   );
 }
 
+function isAndroidApp() {
+  return typeof window !== 'undefined' && Boolean(window.FocusBoxNative);
+}
+
 function browserRecordingError(error) {
   const name = error && error.name;
+  const android = isAndroidApp();
   if (name === 'NotAllowedError' || name === 'SecurityError') {
-    return '麦克风权限被拒绝。请点击浏览器地址栏左侧的图标，允许本站使用麦克风；同时确认 Windows「设置 → 隐私和安全性 → 麦克风」已允许桌面应用访问。';
+    return android
+      ? '麦克风权限被拒绝。请到系统设置 → 应用管理 → 专注盒子 → 权限中允许使用麦克风，然后重试。'
+      : '麦克风权限被拒绝。请点击浏览器地址栏左侧的图标，允许本站使用麦克风；同时确认 Windows「设置 → 隐私和安全性 → 麦克风」已允许桌面应用访问。';
   }
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError') {
     return '未检测到麦克风，请连接麦克风后重试';
   }
   if (name === 'NotReadableError' || name === 'TrackStartError') {
-    return '麦克风被其他程序占用，请关闭占用麦克风的程序后重试';
+    return android
+      ? '麦克风暂时不可用，请关闭正在使用麦克风的其它应用（通话、录音、语音助手等）后重试。'
+      : '麦克风被其他程序占用，请关闭占用麦克风的程序后重试';
   }
   if (name === 'OverconstrainedError') {
     return '当前麦克风不支持录音，请更换设备后重试';
   }
-  return '无法打开麦克风，请检查权限或稍后重试';
+  return android
+    ? '无法打开麦克风，请检查系统麦克风权限后重试'
+    : '无法打开麦克风，请检查权限或稍后重试';
 }
 
 async function postDesktopRecording(action, payload) {
