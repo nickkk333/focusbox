@@ -11,7 +11,7 @@
 const STORAGE_KEY = 'focusbox.local.v2';
 const NOTIFICATIONS_KEY = 'focusbox.local.notifications.v2';
 // 与 package.json / MainActivity 的发布版本一致；离线 APK 没有运行时配置文件，故内置常量。
-const VERSION = '1.8.2';
+const VERSION = '1.8.3';
 const PALETTE = ['#ef5b4c', '#f59e0b', '#2f9e79', '#4c7bf4', '#8b5cf6', '#ec4899', '#14b8a6', '#64748b'];
 const MODES = ['focus', 'short', 'long'];
 const TASK_TYPES = ['single', 'daily'];
@@ -722,6 +722,26 @@ export function createLocalApi({
     } catch (_) {
       state.notifications = [];
     }
+    pruneNotifications();
+  }
+
+  /**
+   * 自动清除当天之前的提醒消息，只保留今天的记录。
+   * 以提醒设置里的时区为准，避免跨时区时清错日期。
+   */
+  function pruneNotifications() {
+    if (!state.notifications.length) return 0;
+    const timeZone = safeTimezone(state.settings);
+    const today = zonedParts(nowDate(), timeZone).date;
+    const cutoff = Date.parse(zonedDayRange(today, timeZone).startIso);
+    const before = state.notifications.length;
+    state.notifications = state.notifications.filter((item) => {
+      const created = Date.parse(String(item.createdAt || ''));
+      return !Number.isFinite(created) || !Number.isFinite(cutoff) || created >= cutoff;
+    });
+    const removed = before - state.notifications.length;
+    if (removed > 0) persistNotifications();
+    return removed;
   }
 
   function addNotification({ kind = 'system', title, body = '', link = null, dedupeKey = null }) {
@@ -781,9 +801,18 @@ export function createLocalApi({
     return { ok: true, unread: 0 };
   }
 
+  function daysBetween(from, to) {
+    if (!DATE_RE.test(String(from || '')) || !DATE_RE.test(String(to || ''))) return 0;
+    const diff = Date.parse(`${to}T00:00:00Z`) - Date.parse(`${from}T00:00:00Z`);
+    return Number.isFinite(diff) ? Math.round(diff / 86400000) : 0;
+  }
+
   function taskLines(rows, date, limit = 5) {
     const lines = rows.slice(0, limit).map((task) => {
-      if (task.dueDate && task.dueDate < date) return `· ${task.title}（${task.dueDate} 已逾期）`;
+      if (task.dueDate && task.dueDate < date) {
+        const days = Math.max(1, daysBetween(task.dueDate, date));
+        return `· ${task.title}（逾期 ${days} 天）`;
+      }
       return `· ${task.title}（今天到期）`;
     });
     if (rows.length > limit) lines.push(`…另有 ${rows.length - limit} 个任务`);
@@ -835,11 +864,15 @@ export function createLocalApi({
     );
     if (!rows.length) return null;
 
+    const total = state.tasks.filter(
+      (task) => task.taskType === 'daily' && isOnDate(task, date)
+    ).length;
+    const done = Math.max(0, total - rows.length);
     const lines = rows.slice(0, 5).map((task) => `· ${task.title}`);
     if (rows.length > 5) lines.push(`…另有 ${rows.length - 5} 个任务`);
     return {
       title: `还有 ${rows.length} 个每日任务待打卡`,
-      body: `${lines.join('\n')}\n完成后来「今日」页打个卡吧。`,
+      body: `今日 ${total} 个每日任务，已完成 ${done} 个。\n${lines.join('\n')}\n完成后去「今日」页打个卡吧。`,
     };
   }
 
@@ -857,40 +890,73 @@ export function createLocalApi({
     });
   }
 
-  function dailyDigestSummary(date, timeZone) {
+  function dayActivity(date, timeZone) {
     const { startIso, endIso } = zonedDayRange(date, timeZone);
-    const openTasks = state.tasks.filter(
+    const openRows = state.tasks.filter(
       (task) =>
         (task.taskType === 'single' && task.status === 'open' && isOnDate(task, date)) ||
         (task.taskType === 'daily' &&
           isOnDate(task, date) &&
           !state.checkins.some((checkin) => checkin.taskId === task.id && checkin.date === date))
-    ).length;
-    const completedTasks = state.tasks.filter(
+    );
+    const doneRows = state.tasks.filter(
       (task) =>
         task.taskType === 'single' &&
         task.status === 'done' &&
         task.completedAt &&
         task.completedAt >= startIso &&
         task.completedAt < endIso
-    ).length;
-    const checkins = state.checkins.filter((checkin) => checkin.date === date).length;
-    const focusSeconds = state.sessions
-      .filter(
-        (session) =>
-          session.completed === true &&
-          session.mode === 'focus' &&
-          session.endedAt >= startIso &&
-          session.endedAt < endIso
-      )
-      .reduce((sum, session) => sum + (Number(session.durationSeconds) || 0), 0);
-
-    const completed = completedTasks + checkins;
-    const focusMinutes = Math.round(focusSeconds / 60);
-    if (!openTasks && !completed && !focusMinutes) return null;
+    );
+    const checkinRows = state.checkins
+      .filter((checkin) => checkin.date === date)
+      .map((checkin) => state.tasks.find((task) => task.id === checkin.taskId))
+      .filter(Boolean);
+    const sessions = state.sessions.filter(
+      (session) =>
+        session.completed === true &&
+        session.mode === 'focus' &&
+        session.endedAt >= startIso &&
+        session.endedAt < endIso
+    );
+    const focusSeconds = sessions.reduce(
+      (sum, session) => sum + (Number(session.durationSeconds) || 0),
+      0
+    );
     return {
-      title: '今日待办汇总',
-      body: `待办 ${openTasks} 个 · 已完成 ${completed} 项 · 专注 ${focusMinutes} 分钟。`,
+      openRows,
+      doneRows,
+      checkinRows,
+      sessions,
+      focusMinutes: Math.round(focusSeconds / 60),
+    };
+  }
+
+  function dailyDigestSummary(date, timeZone) {
+    const activity = dayActivity(date, timeZone);
+    const completed = activity.doneRows.length + activity.checkinRows.length;
+    const openTasks = activity.openRows.length;
+    if (!openTasks && !completed && !activity.focusMinutes) return null;
+
+    const titleParts = [];
+    if (completed) titleParts.push(`完成 ${completed} 项`);
+    if (openTasks) titleParts.push(`待办 ${openTasks} 个`);
+    const lines = [];
+    if (completed) {
+      const doneTitles = [...activity.doneRows, ...activity.checkinRows].map((task) => task.title);
+      const shown = doneTitles.slice(0, 4).join('、');
+      lines.push(`· 已完成：${shown}${doneTitles.length > 4 ? ` 等 ${doneTitles.length} 项` : ''}`);
+    }
+    if (openTasks) {
+      const openTitles = activity.openRows.slice(0, 4).map((task) => task.title).join('、');
+      lines.push(`· 待办：${openTitles}${openTasks > 4 ? ` 等 ${openTasks} 个` : ''}`);
+    }
+    if (activity.focusMinutes) {
+      const segments = activity.sessions.length;
+      lines.push(`· 专注：${activity.focusMinutes} 分钟${segments > 1 ? `（${segments} 段）` : ''}`);
+    }
+    return {
+      title: `今日汇总：${titleParts.join(' · ') || '暂无进展'}`,
+      body: lines.join('\n'),
     };
   }
 
@@ -913,15 +979,28 @@ export function createLocalApi({
     return state.memos.some((memo) => memo.createdAt >= startIso && memo.createdAt < endIso);
   }
 
+  function memoReminderSummary(date, timeZone) {
+    const activity = dayActivity(date, timeZone);
+    const parts = [];
+    if (activity.doneRows.length) parts.push(`完成 ${activity.doneRows.length} 个任务`);
+    if (activity.checkinRows.length) parts.push(`${activity.checkinRows.length} 次打卡`);
+    if (activity.focusMinutes) parts.push(`专注 ${activity.focusMinutes} 分钟`);
+    const detail = parts.length ? `今天${parts.join('、')}，但还没有写随记。\n` : '';
+    return {
+      title: '今天还没有写随记',
+      body: `${detail}睡前花一分钟，记下今天的一点想法、一件事或一个心情吧。`,
+    };
+  }
+
   function generateMemoReminder(date, timeZone) {
     const dedupeKey = `memo-reminder:${date}`;
     if (state.notifications.some((item) => item.dedupeKey === dedupeKey)) return;
     if (hasMemoOn(date, timeZone)) return;
-
+    const summary = memoReminderSummary(date, timeZone);
     addNotification({
       kind: 'memo',
-      title: '今天还没有写随记',
-      body: '睡前花一分钟，记下今天的一点想法、一件事或一个心情吧。',
+      title: summary.title,
+      body: summary.body,
       link: '#/memos',
       dedupeKey,
     });
@@ -943,7 +1022,7 @@ export function createLocalApi({
     const push = (id, date, time, summary, link) => {
       if (!summary || !time) return;
       const at = zonedTimeToUtc(date, time, timeZone).getTime();
-      if (!Number.isFinite(at) || at <= nowMs + 15000) return;
+      if (!Number.isFinite(at) || at <= nowMs) return;
       plan.push({ id, at, title: summary.title, body: summary.body, link });
     };
 
@@ -975,10 +1054,7 @@ export function createLocalApi({
           `memo-reminder:${date}`,
           date,
           settings.memoReminderTime,
-          {
-            title: '今天还没有写随记',
-            body: '睡前花一分钟，记下今天的一点想法、一件事或一个心情吧。',
-          },
+          memoReminderSummary(date, timeZone),
           '#/memos'
         );
       }
@@ -1015,6 +1091,7 @@ export function createLocalApi({
   }
 
   function listNotifications(q) {
+    pruneNotifications();
     generateScheduledReminders();
     const limit = clampInt(q.limit, 1, 100, 30);
     const unreadOnly = q.unread === '1' || q.unread === 'true';

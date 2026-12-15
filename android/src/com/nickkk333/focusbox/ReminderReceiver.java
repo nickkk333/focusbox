@@ -3,6 +3,7 @@ package com.nickkk333.focusbox;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.util.Log;
 
 /**
  * AlarmManager 到点后弹出系统通知。
@@ -16,6 +17,9 @@ public class ReminderReceiver extends BroadcastReceiver {
     public void onReceive(Context context, Intent intent) {
         if (intent == null) return;
         String action = intent.getAction();
+        Log.i("FocusBoxNotify", "receive action=" + action
+                + " id=" + intent.getStringExtra(Reminders.EXTRA_ID)
+                + " title=" + intent.getStringExtra(Reminders.EXTRA_TITLE));
         if (Reminders.ACTION_REMINDER.equals(action) || Reminders.ACTION_TIMER.equals(action)) {
             Reminders.showFromIntent(context, intent);
         }

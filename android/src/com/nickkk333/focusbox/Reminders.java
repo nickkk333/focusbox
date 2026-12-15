@@ -11,19 +11,21 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import android.service.notification.StatusBarNotification;
+import android.util.Log;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.util.Calendar;
 
 /**
  * 本机系统通知与定时提醒。
  *
  * 页面把未来几天的提醒计划（绝对时间戳 + 标题 / 正文 / 跳转链接）通过
- * sync() 交给这里，由 AlarmManager 在应用退到后台或关闭后继续触发系统通知。
- * 数据始终来自手机的本地存储，不经过任何服务器。
+ * sync() 交给这里。这里只把「最近的一条」交给系统闹钟（setAlarmClock），
+ * 闹钟触发并显示通知后再安排下一条，避免部分 Android 定制系统在息屏 /
+ * 后台时把普通精确闹钟延后。数据始终来自手机的本地存储，不经过任何服务器。
  */
 final class Reminders {
 
@@ -36,12 +38,18 @@ final class Reminders {
     static final String EXTRA_TITLE = "reminder_title";
     static final String EXTRA_BODY = "reminder_body";
     static final String EXTRA_LINK = "reminder_link";
+    static final String EXTRA_AT = "reminder_at";
 
+    private static final String TAG = "FocusBoxNotify";
     private static final String PREFS = "focusbox.reminders";
     private static final String KEY_PLAN = "plan";
-    private static final String KEY_IDS = "ids";
-    private static final int TIMER_REQUEST_CODE = 0x464F4354; // "FOCT"
+    private static final String KEY_TIMER = "timer";
+
+    private static final int ALARM_CLOCK_REQUEST = 0x464F4352; // "FOCR"
+    private static final int ALARM_CLOCK_SHOW_REQUEST = 0x464F4353;
     private static final int MAX_PLAN_ENTRIES = 64;
+    private static final long LATE_GRACE_MS = 60000L;
+    private static final long IMMEDIATE_DELAY_MS = 500L;
 
     private Reminders() {
     }
@@ -90,75 +98,210 @@ final class Reminders {
     static void showNow(Context context, String id, String title, String body, String link) {
         if (title == null || title.trim().isEmpty()) return;
         ensureChannel(context);
-        if (!canPostNotifications(context)) return;
+        if (!canPostNotifications(context)) {
+            Log.w(TAG, "show blocked: notifications disabled id=" + id);
+            return;
+        }
+        // 通知栏只保留今天的提醒，避免昨天及更早的过期消息一直堆着。
+        clearStaleNotifications(context);
         int code = requestCode(id == null || id.isEmpty() ? title : id);
         NotificationManager manager = (NotificationManager)
                 context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager == null) return;
         try {
             manager.notify(code, buildNotification(context, code, title, body, link));
-        } catch (Exception ignored) {
+            Log.i(TAG, "posted id=" + id + " code=" + code + " title=" + title);
+        } catch (Exception error) {
+            Log.w(TAG, "post failed id=" + id + " " + error);
         }
+    }
+
+    /** 清除今天之前发出的系统通知，应用打开或新提醒触发时调用。 */
+    static void clearStaleNotifications(Context context) {
+        if (Build.VERSION.SDK_INT < 23) return;
+        NotificationManager manager = (NotificationManager)
+                context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager == null) return;
+        Calendar calendar = Calendar.getInstance();
+        calendar.set(Calendar.HOUR_OF_DAY, 0);
+        calendar.set(Calendar.MINUTE, 0);
+        calendar.set(Calendar.SECOND, 0);
+        calendar.set(Calendar.MILLISECOND, 0);
+        long startOfToday = calendar.getTimeInMillis();
+        int removed = 0;
+        try {
+            for (StatusBarNotification active : manager.getActiveNotifications()) {
+                if (active.getPostTime() < startOfToday) {
+                    manager.cancel(active.getTag(), active.getId());
+                    removed += 1;
+                }
+            }
+        } catch (Exception error) {
+            Log.w(TAG, "clear stale failed: " + error);
+            return;
+        }
+        if (removed > 0) Log.i(TAG, "cleared stale notifications=" + removed);
     }
 
     static void showFromIntent(Context context, Intent intent) {
         if (intent == null) return;
+        String id = intent.getStringExtra(EXTRA_ID);
+        String action = intent.getAction();
         showNow(context,
-                intent.getStringExtra(EXTRA_ID),
+                id,
                 intent.getStringExtra(EXTRA_TITLE),
                 intent.getStringExtra(EXTRA_BODY),
                 intent.getStringExtra(EXTRA_LINK));
+        long at = intent.getLongExtra(EXTRA_AT, 0L);
+        if (ACTION_TIMER.equals(action) || "pomodoro".equals(id)) {
+            clearTimer(context);
+        } else if (id != null) {
+            // 从本地计划中移除已送达的条目，避免稍后同步计划时重复提醒。
+            removePlanEvent(context, id, at);
+        }
+        // 当前提醒已经送达，继续安排下一条，保证后台关闭应用后提醒链不会中断。
+        scheduleNext(context, id, at);
     }
 
-    /** 用新的计划替换全部已排期的提醒。 */
+    /** 保存新的提醒计划，并把最近的一条安排成系统闹钟。 */
     static synchronized void sync(Context context, String planJson) {
         ensureChannel(context);
         JSONArray plan = parsePlan(planJson);
-        cancelScheduled(context, loadIds(context));
-        List<Integer> codes = new ArrayList<>();
-        if (plan != null) {
-            schedule(context, plan, codes);
-            savePlan(context, plan.toString());
-        } else {
+        if (plan == null) {
             savePlan(context, "[]");
+            Log.w(TAG, "sync invalid plan");
+        } else {
+            savePlan(context, plan.toString());
         }
-        saveIds(context, codes);
+        scheduleNext(context, null, 0L);
     }
 
-    /** 开机 / 应用更新 / 时间变化后，按上次保存的计划重新排期。 */
+    /** 开机 / 应用更新 / 时间变化后，按上次保存的计划恢复提醒链。 */
     static synchronized void reschedule(Context context) {
         ensureChannel(context);
-        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        String raw = prefs.getString(KEY_PLAN, "[]");
-        JSONArray plan = parsePlan(raw);
-        cancelScheduled(context, loadIds(context));
-        List<Integer> codes = new ArrayList<>();
-        if (plan != null) schedule(context, plan, codes);
-        saveIds(context, codes);
+        scheduleNext(context, null, 0L);
     }
 
     /** 番茄钟结束时触发一次系统通知，暂停 / 停止时取消。 */
     static synchronized void scheduleTimer(Context context, long atMillis,
                                            String title, String body, String link) {
         ensureChannel(context);
-        cancelTimer(context);
-        if (atMillis <= System.currentTimeMillis()) return;
-        Intent intent = new Intent(context, ReminderReceiver.class)
-                .setAction(ACTION_TIMER)
-                .putExtra(EXTRA_ID, "pomodoro")
-                .putExtra(EXTRA_TITLE, title == null ? "专注完成" : title)
-                .putExtra(EXTRA_BODY, body == null ? "" : body)
-                .putExtra(EXTRA_LINK, link == null ? "#/pomodoro" : link);
-        setAlarm(context, atMillis, pendingBroadcast(context, intent, TIMER_REQUEST_CODE));
+        if (atMillis <= System.currentTimeMillis()) {
+            clearTimer(context);
+            scheduleNext(context, null, 0L);
+            return;
+        }
+        try {
+            JSONObject timer = new JSONObject();
+            timer.put("at", atMillis);
+            timer.put("title", title == null ? "专注完成" : title);
+            timer.put("body", body == null ? "" : body);
+            timer.put("link", link == null ? "#/pomodoro" : link);
+            prefs(context).edit().putString(KEY_TIMER, timer.toString()).apply();
+            Log.i(TAG, "timer saved at=" + atMillis);
+        } catch (Exception ignored) {
+        }
+        scheduleNext(context, null, 0L);
     }
 
     static synchronized void cancelTimer(Context context) {
-        Intent intent = new Intent(context, ReminderReceiver.class).setAction(ACTION_TIMER);
-        PendingIntent pending = PendingIntent.getBroadcast(context, TIMER_REQUEST_CODE, intent,
-                pendingFlags());
+        clearTimer(context);
+        scheduleNext(context, null, 0L);
+        Log.i(TAG, "cancel timer");
+    }
+
+    /**
+     * 只保留最近的一条提醒作为系统闹钟，触发后由 ReminderReceiver 再排下一条。
+     * 系统闹钟不受部分定制系统的后台 / 息屏延迟策略影响。
+     */
+    private static void scheduleNext(Context context, String skipId, long skipAt) {
         AlarmManager manager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (manager != null) manager.cancel(pending);
-        pending.cancel();
+        if (manager == null) return;
+        Event next = findNext(context, skipId, skipAt);
+        if (next == null) {
+            cancelAlarmClock(context);
+            Log.i(TAG, "no next event");
+            return;
+        }
+        long trigger = Math.max(next.at, System.currentTimeMillis() + IMMEDIATE_DELAY_MS);
+        Intent operationIntent = new Intent(context, ReminderReceiver.class)
+                .setAction(next.action)
+                .putExtra(EXTRA_ID, next.id)
+                .putExtra(EXTRA_TITLE, next.title)
+                .putExtra(EXTRA_BODY, next.body)
+                .putExtra(EXTRA_LINK, next.link)
+                .putExtra(EXTRA_AT, next.at);
+        PendingIntent operation = pendingBroadcast(context, operationIntent, ALARM_CLOCK_REQUEST);
+        Intent show = new Intent(context, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(EXTRA_LINK, next.link);
+        PendingIntent showIntent = PendingIntent.getActivity(
+                context, ALARM_CLOCK_SHOW_REQUEST, show, pendingFlags());
+        try {
+            manager.setAlarmClock(new AlarmManager.AlarmClockInfo(trigger, showIntent), operation);
+            Log.i(TAG, "alarm clock " + next.id + " at=" + trigger + " eventAt=" + next.at);
+        } catch (SecurityException error) {
+            Log.w(TAG, "alarm clock denied, fallback exact: " + error);
+            setAlarm(context, trigger, operation);
+        }
+    }
+
+    private static void cancelAlarmClock(Context context) {
+        AlarmManager manager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
+        if (manager == null) return;
+        for (String action : new String[]{ACTION_REMINDER, ACTION_TIMER}) {
+            Intent intent = new Intent(context, ReminderReceiver.class).setAction(action);
+            PendingIntent pending = PendingIntent.getBroadcast(
+                    context, ALARM_CLOCK_REQUEST, intent, pendingFlags());
+            manager.cancel(pending);
+            pending.cancel();
+        }
+    }
+
+    private static Event findNext(Context context, String skipId, long skipAt) {
+        long now = System.currentTimeMillis();
+        Event best = null;
+        JSONArray plan = loadPlan(context);
+        int count = Math.min(plan.length(), MAX_PLAN_ENTRIES);
+        for (int index = 0; index < count; index += 1) {
+            JSONObject row = plan.optJSONObject(index);
+            if (row == null) continue;
+            long at = row.optLong("at", 0L);
+            String id = row.optString("id", "reminder-" + index);
+            String title = row.optString("title", "");
+            if (title.isEmpty() || at <= now - LATE_GRACE_MS) continue;
+            if (skipId != null && skipId.equals(id) && at == skipAt) continue;
+            if (best == null || at < best.at) {
+                best = new Event(at, id, title, row.optString("body", ""),
+                        row.optString("link", "#/today"), ACTION_REMINDER);
+            }
+        }
+        JSONObject timer = loadTimer(context);
+        if (timer != null) {
+            long at = timer.optLong("at", 0L);
+            if (at > now - LATE_GRACE_MS
+                    && !(skipId != null && "pomodoro".equals(skipId) && at == skipAt)
+                    && (best == null || at < best.at)) {
+                best = new Event(at, "pomodoro", timer.optString("title", "专注完成"),
+                        timer.optString("body", ""), timer.optString("link", "#/pomodoro"),
+                        ACTION_TIMER);
+            }
+        }
+        return best;
+    }
+
+    private static synchronized void removePlanEvent(Context context, String id, long at) {
+        JSONArray plan = loadPlan(context);
+        JSONArray next = new JSONArray();
+        for (int index = 0; index < plan.length(); index += 1) {
+            JSONObject row = plan.optJSONObject(index);
+            if (row == null) continue;
+            if (id.equals(row.optString("id", "")) && (at <= 0L || row.optLong("at", 0L) == at)) {
+                continue;
+            }
+            next.put(row);
+        }
+        savePlan(context, next.toString());
     }
 
     private static JSONArray parsePlan(String planJson) {
@@ -176,40 +319,30 @@ final class Reminders {
         }
     }
 
-    private static void schedule(Context context, JSONArray plan, List<Integer> codes) {
-        int count = Math.min(plan.length(), MAX_PLAN_ENTRIES);
-        long now = System.currentTimeMillis();
-        for (int index = 0; index < count; index += 1) {
-            JSONObject row = plan.optJSONObject(index);
-            if (row == null) continue;
-            long at = row.optLong("at", 0L);
-            if (at <= now + 5000L) continue;
-            String id = row.optString("id", "reminder-" + index);
-            String title = row.optString("title", "");
-            if (title.isEmpty()) continue;
-            String body = row.optString("body", "");
-            String link = row.optString("link", "#/today");
-            int code = requestCode(id);
-            Intent intent = new Intent(context, ReminderReceiver.class)
-                    .setAction(ACTION_REMINDER)
-                    .putExtra(EXTRA_ID, id)
-                    .putExtra(EXTRA_TITLE, title)
-                    .putExtra(EXTRA_BODY, body)
-                    .putExtra(EXTRA_LINK, link);
-            setAlarm(context, at, pendingBroadcast(context, intent, code));
-            codes.add(code);
+    private static JSONArray loadPlan(Context context) {
+        return parsePlan(prefs(context).getString(KEY_PLAN, "[]"));
+    }
+
+    private static void savePlan(Context context, String planJson) {
+        prefs(context).edit().putString(KEY_PLAN, planJson).apply();
+    }
+
+    private static JSONObject loadTimer(Context context) {
+        String text = prefs(context).getString(KEY_TIMER, "");
+        if (text == null || text.trim().isEmpty()) return null;
+        try {
+            return new JSONObject(text);
+        } catch (Exception ignored) {
+            return null;
         }
     }
 
-    private static void cancelScheduled(Context context, List<Integer> codes) {
-        AlarmManager manager = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (manager == null) return;
-        for (int code : codes) {
-            Intent intent = new Intent(context, ReminderReceiver.class).setAction(ACTION_REMINDER);
-            PendingIntent pending = PendingIntent.getBroadcast(context, code, intent, pendingFlags());
-            manager.cancel(pending);
-            pending.cancel();
-        }
+    private static void clearTimer(Context context) {
+        prefs(context).edit().remove(KEY_TIMER).apply();
+    }
+
+    private static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
     }
 
     private static void setAlarm(Context context, long atMillis, PendingIntent pending) {
@@ -267,28 +400,21 @@ final class Reminders {
         return builder.build();
     }
 
-    private static List<Integer> loadIds(Context context) {
-        List<Integer> ids = new ArrayList<>();
-        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        try {
-            JSONArray rows = new JSONArray(prefs.getString(KEY_IDS, "[]"));
-            for (int index = 0; index < rows.length(); index += 1) {
-                ids.add(rows.optInt(index));
-            }
-        } catch (Exception ignored) {
+    private static final class Event {
+        final long at;
+        final String id;
+        final String title;
+        final String body;
+        final String link;
+        final String action;
+
+        Event(long at, String id, String title, String body, String link, String action) {
+            this.at = at;
+            this.id = id;
+            this.title = title;
+            this.body = body;
+            this.link = link;
+            this.action = action;
         }
-        return ids;
-    }
-
-    private static void saveIds(Context context, List<Integer> ids) {
-        JSONArray rows = new JSONArray();
-        for (int id : ids) rows.put(id);
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putString(KEY_IDS, rows.toString()).apply();
-    }
-
-    private static void savePlan(Context context, String planJson) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                .edit().putString(KEY_PLAN, planJson).apply();
     }
 }

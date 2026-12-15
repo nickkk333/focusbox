@@ -23,7 +23,7 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createLocalApi } from '../android/assets/bridge/local-api.js';
 
-const APP_VERSION = '1.8.2';
+const APP_VERSION = '1.8.3';
 const GITHUB_REPO = 'nickkk333/focusbox';
 const UPDATE_API =
   process.env.FOCUSBOX_UPDATE_API ||
