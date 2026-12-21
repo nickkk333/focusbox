@@ -152,9 +152,23 @@ function memoMediaHtml(memo) {
   `;
 }
 
+function memoCheckinBadgeHtml(memo, { editLink = false } = {}) {
+  if (!memo.checkinTaskId || !memo.checkinDate) return '';
+  const title = memo.checkinTaskTitle || '每日打卡';
+  return `
+    <a class="memo-checkin-link" href="#/tasks?task=${memo.checkinTaskId}&checkinDate=${esc(memo.checkinDate)}"${editLink ? ' data-edit-checkin-link' : ''} title="查看关联的每日打卡">
+      ${icon('repeat', 12)}
+      <span class="memo-checkin-title">${esc(title)}</span>
+      <span class="memo-checkin-date">${esc(formatDateCN(memo.checkinDate, { weekday: false }))}</span>
+      ${icon('arrow-right', 12)}
+    </a>
+  `;
+}
+
 function memoCardHtml(memo) {
   const hasContent = Boolean(String(memo.content || '').trim());
   const mediaCount = Array.isArray(memo.attachments) ? memo.attachments.length : 0;
+  const checkinBadge = memoCheckinBadgeHtml(memo);
   return `
     <article class="memo-card ${memo.pinned ? 'pinned' : ''}" data-memo-id="${memo.id}">
       <div class="memo-card-head">
@@ -181,6 +195,7 @@ function memoCardHtml(memo) {
       </div>
       ${hasContent ? `<div class="memo-content md">${renderMarkdown(memo.content)}</div>` : ''}
       ${memoMediaHtml(memo)}
+      ${checkinBadge ? `<div class="memo-checkin-row">${checkinBadge}</div>` : ''}
       ${
         memo.tags.length
           ? `<div class="tag-row memo-tags">${memo.tags
@@ -1346,6 +1361,11 @@ export async function render(container) {
       size: 'modal-md',
       body: `
         <form id="edit-memo-form" class="form-stack">
+          ${
+            memoCheckinBadgeHtml(memo, { editLink: true })
+              ? `<div class="memo-checkin-row memo-checkin-banner">${memoCheckinBadgeHtml(memo, { editLink: true })}</div>`
+              : ''
+          }
           <textarea class="textarea memo-input memo-edit-input" name="content" rows="2" maxlength="50000" autofocus>${esc(memo.content)}</textarea>
           ${markdownToolbarHtml()}
           <div class="memo-edit-media">
@@ -1392,6 +1412,14 @@ export async function render(container) {
         const cameraImageInput = root.querySelector('#edit-camera-image');
         const cameraVideoInput = root.querySelector('#edit-camera-video');
         bindMarkdownToolbar(root);
+
+        const checkinLink = root.querySelector('[data-edit-checkin-link]');
+        checkinLink?.addEventListener('click', (event) => {
+          event.preventDefault();
+          const href = checkinLink.getAttribute('href') || '#/tasks';
+          close();
+          location.hash = href;
+        });
 
         let editBusy = 0;
         let saveChain = Promise.resolve();

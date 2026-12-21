@@ -1645,6 +1645,49 @@ body.memo-gallery-open {
   }
 }
 
+.memo-checkin-row {
+  margin-top: 12px;
+}
+
+.memo-checkin-banner {
+  margin: 0 0 10px;
+}
+
+.memo-checkin-link {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  max-width: 100%;
+  padding: 4px 9px;
+  border: 1px solid color-mix(in srgb, var(--green) 28%, var(--border));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--green) 10%, transparent);
+  color: var(--green);
+  font-size: 12.5px;
+  line-height: 1.35;
+  text-decoration: none;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.memo-checkin-link:hover {
+  border-color: var(--green);
+  background: color-mix(in srgb, var(--green) 16%, transparent);
+}
+
+.memo-checkin-title {
+  max-width: 180px;
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.memo-checkin-date {
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
 .memo-tags {
   margin-top: 12px;
 }
@@ -2718,8 +2761,15 @@ body.memo-gallery-open {
   align-items: center;
   justify-content: center;
   aspect-ratio: 1;
+  padding: 0;
+  border: none;
   border-radius: 7px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   font-size: 13.5px;
+  cursor: pointer;
+  transition: box-shadow 0.15s ease, transform 0.15s ease;
 }
 
 .checkin-cell.empty {
@@ -2731,6 +2781,10 @@ body.memo-gallery-open {
   color: var(--text-secondary);
 }
 
+.checkin-cell.in-range:hover {
+  box-shadow: 0 0 0 1.5px var(--border-strong);
+}
+
 .checkin-cell.missed {
   background: transparent;
   border: 1px dashed var(--border-strong);
@@ -2740,6 +2794,11 @@ body.memo-gallery-open {
 .checkin-cell.today {
   outline: 1.5px solid var(--accent);
   outline-offset: -1.5px;
+}
+
+.checkin-cell.selected {
+  z-index: 1;
+  box-shadow: 0 0 0 2px var(--accent);
 }
 
 .checkin-cell.checked {
@@ -2754,6 +2813,146 @@ body.memo-gallery-open {
   bottom: 1px;
   display: flex;
   color: rgba(255, 255, 255, 0.85);
+}
+
+.checkin-cell-memo {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--bg-elevated);
+}
+
+.checkin-cell.checked .checkin-cell-memo {
+  background: #fff;
+}
+
+.checkin-day {
+  margin-top: 16px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-soft);
+}
+
+.checkin-day-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.checkin-day-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.checkin-day-title strong {
+  font-size: 14px;
+}
+
+.checkin-day-state {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+.checkin-day-state.is-checked {
+  background: color-mix(in srgb, var(--green) 16%, transparent);
+  color: var(--green);
+  font-weight: 600;
+}
+
+.checkin-memo-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.checkin-memo-card {
+  padding: 11px 12px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-elevated);
+}
+
+.checkin-memo-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.checkin-memo-time {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+}
+
+.checkin-memo-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.checkin-memo-actions .btn {
+  min-height: 0;
+  padding: 4px 7px;
+  font-size: 12.5px;
+}
+
+.checkin-memo-content {
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.65;
+}
+
+.checkin-memo-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 6px;
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+}
+
+.checkin-memo-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.checkin-memo-form .textarea {
+  min-height: 72px;
+  background: var(--bg-elevated);
+}
+
+.checkin-memo-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.checkin-memo-foot .hint {
+  color: var(--text-tertiary);
+  font-size: 12.5px;
+  line-height: 1.45;
 }
 
 .subtask-list {

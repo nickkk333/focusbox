@@ -11,7 +11,7 @@
 const STORAGE_KEY = 'focusbox.local.v2';
 const NOTIFICATIONS_KEY = 'focusbox.local.notifications.v2';
 // 与 package.json / MainActivity 的发布版本一致；离线 APK 没有运行时配置文件，故内置常量。
-const VERSION = '1.8.3';
+const VERSION = '1.9.0';
 const PALETTE = ['#ef5b4c', '#f59e0b', '#2f9e79', '#4c7bf4', '#8b5cf6', '#ec4899', '#14b8a6', '#64748b'];
 const MODES = ['focus', 'short', 'long'];
 const TASK_TYPES = ['single', 'daily'];
@@ -1232,7 +1232,9 @@ export function createLocalApi({
           state.checkins = Array.isArray(data.checkins) ? data.checkins : [];
           state.subtasks = Array.isArray(data.subtasks) ? data.subtasks : [];
           state.timeEntries = Array.isArray(data.timeEntries) ? data.timeEntries : [];
-          state.memos = Array.isArray(data.memos) ? data.memos.map(normalizeMemoTimes) : [];
+          state.memos = Array.isArray(data.memos)
+            ? data.memos.map((memo) => ({ ...normalizeMemoTimes(memo), ...memoCheckinFields(memo) }))
+            : [];
           state.sessions = Array.isArray(data.sessions) ? data.sessions : [];
           state.settings = normalizeSettings(
             data.settings && typeof data.settings === 'object' ? data.settings : {},
@@ -1302,7 +1304,30 @@ export function createLocalApi({
     return { id: row.id, taskId: row.taskId, minutes: row.minutes, note: row.note, createdAt: row.createdAt };
   }
 
+  // 随记可以关联某一天的每日打卡。只保存 taskId + date，打卡记录本身
+  // 仍以 taskId+date 唯一，双向查询时不需要额外的关联表。
+  function memoCheckinFields(row) {
+    const taskId = asInt(row?.checkinTaskId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 }) || null;
+    const date = DATE_RE.test(String(row?.checkinDate || '')) ? String(row.checkinDate) : null;
+    return taskId && date
+      ? { checkinTaskId: taskId, checkinDate: date }
+      : { checkinTaskId: null, checkinDate: null };
+  }
+
+  function validateMemoCheckin(row) {
+    const fields = memoCheckinFields(row);
+    if (!fields.checkinTaskId || !fields.checkinDate) {
+      throw httpError(400, '关联打卡信息不完整');
+    }
+    const task = state.tasks.find((t) => t.id === fields.checkinTaskId);
+    if (!task || task.taskType !== 'daily') throw httpError(400, '关联的每日打卡任务不存在');
+    if (!isDateInTaskRange(task, fields.checkinDate)) throw httpError(400, '关联日期不在打卡时间段内');
+    return fields;
+  }
+
   function mapMemo(row) {
+    const link = memoCheckinFields(row);
+    const task = link.checkinTaskId ? state.tasks.find((t) => t.id === link.checkinTaskId) : null;
     return {
       id: row.id,
       content: row.content,
@@ -1310,6 +1335,9 @@ export function createLocalApi({
       pinned: Boolean(row.pinned),
       archived: Boolean(row.archived),
       attachments: sanitizeAttachments(row.attachments),
+      checkinTaskId: link.checkinTaskId,
+      checkinDate: link.checkinDate,
+      checkinTaskTitle: task ? task.title : null,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };
@@ -1611,6 +1639,12 @@ export function createLocalApi({
     const checkins = task.taskType === 'daily'
       ? state.checkins.filter((c) => c.taskId === id).map((c) => c.date).sort()
       : [];
+    const checkinMemos = task.taskType === 'daily'
+      ? state.memos
+          .filter((m) => m.checkinTaskId === id && m.checkinDate)
+          .sort(memoComparator)
+          .map(mapMemo)
+      : [];
     const today = validDateOrToday(q.date, nowIso());
     return {
       task: mapTask(task, { checkinCount: checkins.length, checkedToday: checkins.includes(today) }),
@@ -1618,6 +1652,7 @@ export function createLocalApi({
       timeEntries,
       sessions,
       checkins,
+      checkinMemos,
     };
   }
 
@@ -1771,8 +1806,16 @@ export function createLocalApi({
     state.checkins = state.checkins.filter((c) => c.taskId !== id);
     state.subtasks = state.subtasks.filter((s) => s.taskId !== id);
     state.timeEntries = state.timeEntries.filter((e) => e.taskId !== id);
-    // sessions.task_id 通过 ON DELETE SET NULL 置空，记录本身保留。
+    // 删除打卡任务时保留随记，只解除随记上的打卡关联。
     const touchedAt = nowIso();
+    for (const memo of state.memos) {
+      if (memo.checkinTaskId === id) {
+        memo.checkinTaskId = null;
+        memo.checkinDate = null;
+        memo.updatedAt = minuteIso(touchedAt);
+      }
+    }
+    // sessions.task_id 通过 ON DELETE SET NULL 置空，记录本身保留。
     for (const s of state.sessions) {
       if (s.taskId === id) {
         s.taskId = null;
@@ -1944,6 +1987,13 @@ export function createLocalApi({
     const attachments = sanitizeAttachments(body.attachments);
     if (!content && !attachments.length) throw httpError(400, '随记内容或附件不能为空');
     const tags = extractTags(content);
+    let checkin = { checkinTaskId: null, checkinDate: null };
+    if (body.checkinTaskId !== undefined || body.checkinDate !== undefined) {
+      const taskEmpty = body.checkinTaskId === null || body.checkinTaskId === undefined || body.checkinTaskId === '';
+      const dateEmpty = body.checkinDate === null || body.checkinDate === undefined || body.checkinDate === '';
+      if (!taskEmpty && !dateEmpty) checkin = validateMemoCheckin(body);
+      else if (taskEmpty !== dateEmpty) throw httpError(400, '关联打卡信息不完整');
+    }
     const now = minuteIso(nowIso());
     const memo = {
       id: nextId(state.memos, 'memos'),
@@ -1952,6 +2002,8 @@ export function createLocalApi({
       pinned: Boolean(body.pinned),
       archived: false,
       attachments,
+      checkinTaskId: checkin.checkinTaskId,
+      checkinDate: checkin.checkinDate,
       createdAt: now,
       updatedAt: now,
     };
@@ -1972,11 +2024,27 @@ export function createLocalApi({
     const tags = body.content === undefined ? memo.tags : extractTags(content);
     const pinned = body.pinned === undefined ? memo.pinned : Boolean(body.pinned);
     const archived = body.archived === undefined ? memo.archived : Boolean(body.archived);
+    let checkin = memoCheckinFields(memo);
+    if (body.checkinTaskId !== undefined || body.checkinDate !== undefined) {
+      // 显式传空值表示取消关联；只传一半则视为不完整的关联请求。
+      if (
+        body.checkinTaskId === null ||
+        body.checkinTaskId === '' ||
+        body.checkinDate === null ||
+        body.checkinDate === ''
+      ) {
+        checkin = { checkinTaskId: null, checkinDate: null };
+      } else {
+        checkin = validateMemoCheckin(body);
+      }
+    }
     memo.content = content;
     memo.tags = tags;
     memo.attachments = attachments;
     memo.pinned = pinned;
     memo.archived = archived;
+    memo.checkinTaskId = checkin.checkinTaskId;
+    memo.checkinDate = checkin.checkinDate;
     memo.seed = false;
     memo.updatedAt = minuteIso(nowIso());
     persist();
@@ -2368,6 +2436,13 @@ export function createLocalApi({
         const tags = Array.isArray(item?.tags)
           ? item.tags.map((tag) => asText(tag, { max: 32 })).slice(0, 20)
           : [];
+        const link = memoCheckinFields(item);
+        const range = link.checkinTaskId ? dailyRanges.get(link.checkinTaskId) : null;
+        const linked =
+          range &&
+          link.checkinDate &&
+          (!range.startDate || link.checkinDate >= range.startDate) &&
+          (!range.dueDate || link.checkinDate <= range.dueDate);
         state.memos.push({
           id: allocAuto(used, item?.id),
           content,
@@ -2375,6 +2450,8 @@ export function createLocalApi({
           attachments,
           pinned: Boolean(item?.pinned),
           archived: Boolean(item?.archived),
+          checkinTaskId: linked ? link.checkinTaskId : null,
+          checkinDate: linked ? link.checkinDate : null,
           createdAt: minuteIso(item?.createdAt) || minuteIso(nowStr),
           updatedAt: minuteIso(item?.updatedAt) || minuteIso(item?.createdAt) || minuteIso(nowStr),
         });
@@ -2606,12 +2683,26 @@ export function createLocalApi({
       const tags = Array.isArray(item?.tags)
         ? item.tags.map((tag) => asText(tag, { max: 32 })).slice(0, 20)
         : extractTags(content);
+      // 月度快照里的任务 ID 可能被重新分配，随记的打卡关联要跟着映射。
+      const link = memoCheckinFields(item);
+      const linkedTaskId = link.checkinTaskId
+        ? taskMap.get(link.checkinTaskId) ||
+          (state.tasks.some((row) => row.id === link.checkinTaskId) ? link.checkinTaskId : 0)
+        : 0;
+      const linkedTask = linkedTaskId ? state.tasks.find((row) => row.id === linkedTaskId) : null;
+      const linked =
+        linkedTask &&
+        linkedTask.taskType === 'daily' &&
+        link.checkinDate &&
+        isDateInTaskRange(linkedTask, link.checkinDate);
       const fields = {
         content,
         tags,
         attachments,
         pinned: Boolean(item?.pinned),
         archived: Boolean(item?.archived),
+        checkinTaskId: linked ? linkedTaskId : null,
+        checkinDate: linked ? link.checkinDate : null,
         createdAt,
         updatedAt,
       };
@@ -2774,6 +2865,9 @@ export function createLocalApi({
       memo.tags = Array.isArray(copy.tags)
         ? copy.tags.map((tag) => asText(tag, { max: 32 })).slice(0, 20)
         : extractTags(memo.content);
+      const link = memoCheckinFields(copy);
+      memo.checkinTaskId = link.checkinTaskId;
+      memo.checkinDate = link.checkinDate;
       return memo;
     }
     if (key === 'projects') {
@@ -2920,6 +3014,13 @@ export function createLocalApi({
       if (session.taskId != null && !taskIds.has(session.taskId)) {
         session.taskId = null;
         session.updatedAt = touchedAt;
+      }
+    }
+    for (const memo of state.memos) {
+      if (memo.checkinTaskId != null && !taskIds.has(memo.checkinTaskId)) {
+        memo.checkinTaskId = null;
+        memo.checkinDate = null;
+        memo.updatedAt = touchedAt;
       }
     }
     for (const key of ['checkins', 'subtasks', 'timeEntries']) {

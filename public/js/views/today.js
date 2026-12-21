@@ -231,6 +231,11 @@ export async function render(container) {
                 </div>
                 <p>${esc(plainTextPreview(memo.content, 90)) || '空白随记'}</p>
                 ${
+                  memo.checkinTaskId && memo.checkinDate
+                    ? `<span class="memo-checkin-link recent-memo-checkin">${icon('repeat', 12)}<span class="memo-checkin-title">${esc(memo.checkinTaskTitle || '每日打卡')}</span><span class="memo-checkin-date">${esc(formatDateCN(memo.checkinDate, { weekday: false }))}</span></span>`
+                    : ''
+                }
+                ${
                   memo.tags.length
                     ? `<div class="tag-row">${memo.tags
                         .slice(0, 3)

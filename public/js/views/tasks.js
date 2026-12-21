@@ -3,9 +3,11 @@ import { bus } from '../bus.js';
 import { icon } from '../icons.js';
 import { openModal, openDrawer, confirmDialog, toast, emptyState } from '../components.js';
 import { setTask as setTimerTask } from '../timer.js';
+import { renderMarkdown } from '../markdown.js';
 import {
   esc,
   todayStr,
+  formatDateCN,
   formatFocus,
   formatMinutes,
   formatDateTime,
@@ -29,7 +31,32 @@ const PRIORITIES = [
 const DRAFT_FIELDS = ['title', 'projectId', 'startDate', 'dueDate', 'estimateMinutes', 'notes'];
 const WEEKDAY_LABELS = ['一', '二', '三', '四', '五', '六', '日'];
 
-function checkinCalendarHtml(task, checkinDates) {
+function checkinDateInRange(task, date) {
+  if (!date) return false;
+  const today = todayStr();
+  const start = task.startDate || (task.createdAt ? task.createdAt.slice(0, 10) : today);
+  const end = task.dueDate || today;
+  return date >= start && date <= end;
+}
+
+function initialCheckinDate(task, checkinDates, preferred) {
+  const dates = Array.isArray(checkinDates) ? checkinDates : [];
+  const today = todayStr();
+  const start = task.startDate || (task.createdAt ? task.createdAt.slice(0, 10) : today);
+  const end = task.dueDate || today;
+  if (preferred && preferred >= start && preferred <= end) return preferred;
+  if (today >= start && today <= end) return today;
+  const sorted = dates.slice().sort();
+  if (sorted.length) {
+    const last = sorted[sorted.length - 1];
+    if (last >= start && last <= end) return last;
+    const first = sorted[0];
+    if (first >= start && first <= end) return first;
+  }
+  return end < start ? start : end;
+}
+
+function checkinCalendarHtml(task, checkinDates, { selectedDate = '', memoDates = new Set() } = {}) {
   const checked = new Set(checkinDates || []);
   const today = todayStr();
   const start = task.startDate || (task.createdAt ? task.createdAt.slice(0, 10) : today);
@@ -62,14 +89,20 @@ function checkinCalendarHtml(task, checkinDates) {
         continue;
       }
       const done = checked.has(date);
+      const hasMemo = memoDates.has(date);
+      const selected = date === selectedDate;
       const classes = ['checkin-cell', 'in-range'];
       if (done) classes.push('checked');
       else if (date < today) classes.push('missed');
       if (date === today) classes.push('today');
+      if (hasMemo) classes.push('has-memo');
+      if (selected) classes.push('selected');
       const stateText = done ? '已打卡' : date < today ? '未打卡' : '待打卡';
-      cells += `<span class="${classes.join(' ')}" title="${date} ${stateText}">${day}${
+      const memoText = hasMemo ? '，有随记' : '';
+      cells += `<button type="button" class="${classes.join(' ')}" data-checkin-date="${date}"
+        aria-pressed="${selected}" title="${date} ${stateText}${memoText}">${day}${
         done ? `<span class="checkin-cell-mark">${icon('check', 9)}</span>` : ''
-      }</span>`;
+      }${hasMemo ? `<span class="checkin-cell-memo" aria-hidden="true"></span>` : ''}</button>`;
     }
     months.push(`
       <div class="checkin-month">
@@ -95,15 +128,75 @@ function checkinSummaryText(task, checkinDates) {
   return `已打卡 ${dates.length} 天${range}`;
 }
 
-function checkinSectionHtml(task, checkinDates) {
+function checkinMemoCardHtml(memo) {
+  const attachmentCount = Array.isArray(memo.attachments) ? memo.attachments.length : 0;
+  return `
+    <article class="checkin-memo-card" data-checkin-memo-id="${memo.id}">
+      <div class="checkin-memo-head">
+        <span class="checkin-memo-time">${icon('memo', 13)}${esc(formatDateTime(memo.createdAt))}</span>
+        <div class="checkin-memo-actions">
+          <button type="button" class="btn btn-ghost btn-sm" data-checkin-action="edit-memo" title="在随记页编辑">${icon('edit', 13)}编辑</button>
+          <button type="button" class="btn btn-ghost btn-sm danger-hover" data-checkin-action="delete-memo" title="删除随记">${icon('trash', 13)}删除</button>
+        </div>
+      </div>
+      ${memo.content ? `<div class="checkin-memo-content md">${renderMarkdown(memo.content)}</div>` : ''}
+      ${attachmentCount ? `<div class="checkin-memo-meta">${icon('gallery', 13)}${attachmentCount} 个附件 · 在随记页查看</div>` : ''}
+      ${
+        memo.tags && memo.tags.length
+          ? `<div class="tag-row">${memo.tags.map((tag) => `<span class="tag">#${esc(tag)}</span>`).join('')}</div>`
+          : ''
+      }
+    </article>
+  `;
+}
+
+function checkinDayPanelHtml(task, date, { checked = false, memos = [], draft = '' } = {}) {
+  const dayMemos = (memos || []).filter((memo) => memo.checkinDate === date);
+  const today = todayStr();
+  const stateLabel = checked ? '已打卡' : date < today ? '未打卡' : date === today ? '今日待打卡' : '未来日期';
+  const canToggle = date <= today;
+  return `
+    <div class="checkin-day" data-checkin-day="${date}">
+      <div class="checkin-day-head">
+        <div class="checkin-day-title">
+          <strong>${esc(formatDateCN(date))}</strong>
+          <span class="checkin-day-state ${checked ? 'is-checked' : ''}">${stateLabel}</span>
+        </div>
+        ${
+          canToggle
+            ? `<button type="button" class="btn btn-ghost btn-sm" data-checkin-action="toggle-day" data-date="${date}">
+                ${icon('check', 14)}${checked ? '取消打卡' : '补打卡'}
+              </button>`
+            : ''
+        }
+      </div>
+      ${dayMemos.length ? `<div class="checkin-memo-list">${dayMemos.map(checkinMemoCardHtml).join('')}</div>` : ''}
+      <form class="checkin-memo-form" data-checkin-memo-form data-date="${date}">
+        <textarea class="textarea" name="content" rows="3" maxlength="50000"
+          placeholder="写下这一天的随记，发布后会自动关联到这次打卡…">${esc(draft || '')}</textarea>
+        <div class="checkin-memo-foot">
+          <span class="hint">支持 Markdown 与 #标签，图片、录音等附件可在随记页补充</span>
+          <button type="submit" class="btn btn-primary btn-sm">${icon('plus', 14)}发布随记</button>
+        </div>
+      </form>
+    </div>
+  `;
+}
+
+function checkinSectionHtml(task, checkinDates, { selectedDate = '', memos = [], draft = '' } = {}) {
   const dates = Array.isArray(checkinDates) ? checkinDates : [];
+  const memoDates = new Set(
+    (memos || []).filter((memo) => memo.checkinDate).map((memo) => memo.checkinDate)
+  );
+  const date = selectedDate && checkinDateInRange(task, selectedDate) ? selectedDate : '';
   return `
     <section class="detail-section">
       <div class="detail-section-head">
         <h4>打卡日历</h4>
         <span data-checkin-summary>${checkinSummaryText(task, dates)}</span>
       </div>
-      <div data-checkin-calendar>${checkinCalendarHtml(task, dates)}</div>
+      <div data-checkin-calendar>${checkinCalendarHtml(task, dates, { selectedDate: date, memoDates })}</div>
+      ${date ? checkinDayPanelHtml(task, date, { checked: dates.includes(date), memos, draft }) : ''}
     </section>
   `;
 }
@@ -642,7 +735,7 @@ export async function render(container) {
     return modal;
   }
 
-  async function openTaskDrawer(taskId) {
+  async function openTaskDrawer(taskId, options = {}) {
     let data;
     try {
       data = await api.get(`/api/tasks/${taskId}`);
@@ -657,7 +750,10 @@ export async function render(container) {
       timeEntries: data.timeEntries || [],
       sessions: data.sessions || [],
       checkins: data.checkins || [],
+      checkinMemos: data.checkinMemos || [],
     };
+    let checkinSelectedDate = initialCheckinDate(state.task, state.checkins, options.checkinDate || '');
+    const checkinMemoDrafts = new Map();
 
     let draft = draftFromTask(state.task);
     let saved = draftFromTask(state.task);
@@ -833,6 +929,10 @@ export async function render(container) {
             const data = await api.get(withQuery(`/api/tasks/${taskId}`, { date }));
             state.task = data.task;
             state.checkins = data.checkins || [];
+            state.checkinMemos = data.checkinMemos || [];
+            if (!checkinDateInRange(state.task, checkinSelectedDate)) {
+              checkinSelectedDate = initialCheckinDate(state.task, state.checkins, '');
+            }
             // 时间段变化会影响顶部打卡状态和日历范围，整体重绘抽屉。
             render();
           } catch (_) {
@@ -909,10 +1009,25 @@ export async function render(container) {
           </div>
         `;
 
+        function paintCheckinSection() {
+          const host = detail.querySelector('[data-checkin-section]');
+          if (!host) return;
+          host.innerHTML = isDailyTask(state.task)
+            ? checkinSectionHtml(state.task, state.checkins, {
+                selectedDate: checkinSelectedDate,
+                memos: state.checkinMemos,
+                draft: checkinMemoDrafts.get(checkinSelectedDate) || '',
+              })
+            : '';
+        }
+
         function render() {
           const task = state.task;
           const today = todayStr();
           const daily = isDailyTask(task);
+          if (daily && !checkinDateInRange(task, checkinSelectedDate)) {
+            checkinSelectedDate = initialCheckinDate(task, state.checkins, '');
+          }
           const inRange = isTaskOnDate(task, today);
           const checkedToday = daily && inRange && state.checkins.includes(today);
           const done = !daily && task.status === 'done';
@@ -975,7 +1090,7 @@ export async function render(container) {
               </label>
             </div>
 
-            ${daily ? checkinSectionHtml(task, state.checkins) : ''}
+            <div data-checkin-section></div>
 
             <section class="detail-section">
               <div class="detail-section-head">
@@ -1018,6 +1133,8 @@ export async function render(container) {
               </div>
             </div>
           `;
+
+          paintCheckinSection();
 
           detail.querySelector('[data-action="save-task"]').addEventListener('click', saveNow);
 
@@ -1214,6 +1331,103 @@ export async function render(container) {
           updateSaveState();
         }
 
+        // 打卡日历与关联随记使用事件委托，局部刷新不重建整个抽屉。
+        detail.addEventListener('click', async (event) => {
+          const dayButton = event.target.closest('[data-checkin-date]');
+          if (dayButton) {
+            const date = dayButton.dataset.checkinDate;
+            if (!checkinDateInRange(state.task, date)) return;
+            const textarea = detail.querySelector('[data-checkin-memo-form] textarea');
+            if (textarea) checkinMemoDrafts.set(checkinSelectedDate, textarea.value);
+            checkinSelectedDate = date;
+            paintCheckinSection();
+            return;
+          }
+          const actionEl = event.target.closest('[data-checkin-action]');
+          if (!actionEl) return;
+          const action = actionEl.dataset.checkinAction;
+          if (action === 'toggle-day') {
+            const date = actionEl.dataset.date || checkinSelectedDate;
+            try {
+              const result = await api.post(`/api/tasks/${taskId}/toggle`, { date });
+              state.task = result.task;
+              state.checkins = result.checkins || [];
+              if (result.checked) toast('已打卡', 'success', 1600);
+              paintCheckinSection();
+              syncList();
+            } catch (error) {
+              toast(error.message, 'error');
+            }
+            return;
+          }
+          if (action === 'edit-memo') {
+            const card = actionEl.closest('[data-checkin-memo-id]');
+            const memoId = Number(card?.dataset.checkinMemoId);
+            if (!memoId) return;
+            forceClose = true;
+            close();
+            location.hash = `#/memos?memo=${memoId}`;
+            return;
+          }
+          if (action === 'delete-memo') {
+            const card = actionEl.closest('[data-checkin-memo-id]');
+            const memoId = Number(card?.dataset.checkinMemoId);
+            if (!memoId) return;
+            const confirmed = await confirmDialog({
+              title: '删除随记',
+              message: '删除后无法恢复，确定要删除这条随记吗？',
+              confirmText: '删除',
+              danger: true,
+            });
+            if (!confirmed) return;
+            try {
+              await api.delete(`/api/memos/${memoId}`);
+              state.checkinMemos = state.checkinMemos.filter((memo) => memo.id !== memoId);
+              paintCheckinSection();
+              toast('随记已删除', 'success', 1600);
+              syncList();
+            } catch (error) {
+              toast(error.message, 'error');
+            }
+          }
+        });
+
+        detail.addEventListener('input', (event) => {
+          const textarea = event.target.closest('[data-checkin-memo-form] textarea');
+          if (!textarea) return;
+          checkinMemoDrafts.set(checkinSelectedDate, textarea.value);
+        });
+
+        detail.addEventListener('submit', async (event) => {
+          const form = event.target.closest('[data-checkin-memo-form]');
+          if (!form) return;
+          event.preventDefault();
+          const textarea = form.elements.content;
+          const content = textarea.value.trim();
+          if (!content) {
+            textarea.focus();
+            toast('写点什么，或添加图片、录音或文件', 'error', 2200);
+            return;
+          }
+          const button = form.querySelector('button[type="submit"]');
+          if (button) button.disabled = true;
+          try {
+            const result = await api.post('/api/memos', {
+              content,
+              checkinTaskId: taskId,
+              checkinDate: checkinSelectedDate,
+            });
+            state.checkinMemos = [result.memo, ...state.checkinMemos];
+            checkinMemoDrafts.delete(checkinSelectedDate);
+            paintCheckinSection();
+            toast('随记已发布并关联打卡', 'success');
+            syncList();
+          } catch (error) {
+            if (button) button.disabled = false;
+            toast(error.message, 'error');
+          }
+        });
+
         render();
       },
     });
@@ -1316,9 +1530,10 @@ export async function render(container) {
   // 支持从首页 / URL 直接打开任务详情
   const query = new URLSearchParams(location.hash.split('?')[1] || '');
   const taskParam = Number(query.get('task'));
+  const checkinDateParam = query.get('checkinDate') || '';
   if (taskParam) {
     setTimeout(() => {
-      if (!disposed && container.isConnected) openTaskDrawer(taskParam);
+      if (!disposed && container.isConnected) openTaskDrawer(taskParam, { checkinDate: checkinDateParam });
     }, 120);
   }
   if (query.get('new') === '1') {
