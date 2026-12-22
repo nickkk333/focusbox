@@ -1,4 +1,4 @@
-# FocusBox Android（离线版）
+﻿# FocusBox Android（离线版）
 
 完全离线的 Android 客户端：网页界面与本地数据层都打包在 APK 内，安装后直接使用，不需要服务器、不需要填写地址、不需要登录。
 
@@ -25,8 +25,8 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 输出：
 
 ```text
-release/focusbox-android-1.9.0.apk
-release/focusbox-android-1.9.0.apk.sha256
+release/focusbox-android-1.9.1.apk
+release/focusbox-android-1.9.1.apk.sha256
 ```
 
 脚本会自动使用 `.tools/jdk` 与 `.tools/android-sdk`，也支持通过 `JAVA_HOME`、`ANDROID_SDK_ROOT` 指定。签名沿用仓库内的 `keystore/focusbox.jks`，因此可以覆盖安装旧版本。

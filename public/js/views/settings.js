@@ -1,4 +1,4 @@
-import { api } from '../api.js';
+﻿import { api } from '../api.js';
 import { bus } from '../bus.js';
 import { icon, LOGO_SVG } from '../icons.js';
 import { toast, confirmDialog, switchControl } from '../components.js';
@@ -362,7 +362,7 @@ export async function render(container) {
           <span class="about-logo">${LOGO_SVG}</span>
           <div>
             <h3>专注盒子</h3>
-            <p>版本 v1.9.0 · 简体中文</p>
+            <p>版本 v1.9.1 · 简体中文</p>
           </div>
         </div>
         <p class="about-desc">
@@ -595,7 +595,7 @@ export async function render(container) {
 
   if (!updaterAvailable()) {
     if (checkUpdateButton) checkUpdateButton.hidden = true;
-    setUpdateStatus('应用内更新仅在 Android 安装包中可用，当前版本为 v1.9.0。');
+    setUpdateStatus('应用内更新仅在 Android 安装包中可用，当前版本为 v1.9.1。');
   } else {
     checkUpdateButton.addEventListener('click', async () => {
       if (pendingUpdate) {
@@ -637,7 +637,7 @@ export async function render(container) {
         return;
       }
       if (!result.available) {
-        setUpdateStatus(`已是最新版本 v${result.currentVersion || '1.9.0'}。`);
+        setUpdateStatus(`已是最新版本 v${result.currentVersion || '1.9.1'}。`);
         return;
       }
       pendingUpdate = result;

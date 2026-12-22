@@ -10,6 +10,83 @@ import { render as renderLogin } from './views/login.js';
 import { initNotifications, configureNotifications } from './notifications.js';
 import { initSync } from './sync.js';
 
+// Android WebView 在输入框已经聚焦（例如自动聚焦、键盘被返回键收起后再次点击）时，
+// 点击同一个输入框不会再次请求系统软键盘。触摸文本输入框后主动通过原生桥补一次请求。
+function setupSoftKeyboardBridge() {
+  const bridge = window.FocusBoxNative;
+  if (!bridge || typeof bridge.showKeyboard !== 'function') return;
+
+  const nonTextInputTypes = new Set([
+    'button',
+    'checkbox',
+    'color',
+    'date',
+    'datetime-local',
+    'file',
+    'hidden',
+    'image',
+    'month',
+    'radio',
+    'range',
+    'reset',
+    'submit',
+    'time',
+    'week',
+  ]);
+
+  function textFieldFromTarget(target) {
+    if (!(target instanceof Element)) return null;
+    const field = target.closest('input, textarea, [contenteditable]');
+    if (!field || field.disabled || field.readOnly) return null;
+    if (field.tagName === 'INPUT') {
+      const type = (field.getAttribute('type') || 'text').toLowerCase();
+      if (nonTextInputTypes.has(type)) return null;
+    }
+    if (field.hasAttribute('contenteditable') && field.getAttribute('contenteditable') === 'false') {
+      return null;
+    }
+    return field;
+  }
+
+  let timer = 0;
+  let lastShownAt = 0;
+
+  function requestKeyboard(field) {
+    if (!field || !field.isConnected) return;
+    if (document.activeElement !== field) return;
+    const now = Date.now();
+    if (now - lastShownAt < 220) return;
+    lastShownAt = now;
+    try {
+      bridge.showKeyboard();
+    } catch (_) {
+      /* 原生桥不可用时忽略 */
+    }
+  }
+
+  document.addEventListener(
+    'pointerdown',
+    (event) => {
+      if (event.button && event.button !== 0) return;
+      const field = textFieldFromTarget(event.target);
+      if (!field) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => requestKeyboard(field), 70);
+    },
+    true
+  );
+
+  document.addEventListener(
+    'click',
+    (event) => {
+      const field = textFieldFromTarget(event.target);
+      if (!field) return;
+      setTimeout(() => requestKeyboard(field), 0);
+    },
+    true
+  );
+}
+
 const NAV_SECTIONS = [
   {
     label: '工作台',
@@ -89,7 +166,7 @@ function shellHtml() {
           <div class="mini-timer" id="mini-timer" hidden></div>
           ${authState.enabled ? `<button type="button" class="btn btn-ghost btn-block logout-btn" id="logout-btn">${icon('logout', 16)}退出登录</button>` : ''}
           <div class="sidebar-meta">
-            <span>v1.9.0</span>
+            <span>v1.9.1</span>
             <span class="dot-sep">·</span>
             <span>离线</span>
           </div>
@@ -310,6 +387,8 @@ async function boot() {
   if (!hash) history.replaceState(null, '', '#/today');
   document.body.classList.add('ready');
 }
+
+setupSoftKeyboardBridge();
 
 boot().catch((error) => {
   console.error(error);
