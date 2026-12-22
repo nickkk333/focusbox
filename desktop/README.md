@@ -1,4 +1,4 @@
-﻿# FocusBox 桌面版
+# FocusBox 桌面版
 
 在 Windows 电脑上安装后在浏览器访问 `http://localhost:8130`，界面与 Android APK 相同，并通过 WebDAV 与手机增量同步。
 
@@ -7,7 +7,7 @@
 从 GitHub Releases 下载：
 
 ```text
-focusbox-desktop-setup-1.9.1.exe
+focusbox-desktop-setup-1.9.2.exe
 ```
 
 双击安装即可。安装包未做商业代码签名，Windows 可能提示「未知发布者」，选择「仍要运行」即可。默认安装到：
@@ -69,8 +69,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
 输出：
 
 ```text
-release/focusbox-desktop-setup-1.9.1.exe
-release/focusbox-desktop-setup-1.9.1.exe.sha256
+release/focusbox-desktop-setup-1.9.2.exe
+release/focusbox-desktop-setup-1.9.2.exe.sha256
 ```
 
 安装包使用 Node SEA 把服务端打包成 `FocusBoxDesktop.exe`，并设置为 Windows GUI 子系统，因此开机自启时不会出现黑色控制台窗口。

@@ -1,9 +1,9 @@
-﻿# FocusBox Android（离线版）
+# FocusBox Android（离线版）
 
 完全离线的 Android 客户端：网页界面与本地数据层都打包在 APK 内，安装后直接使用，不需要服务器、不需要填写地址、不需要登录。
 
 - 任务、番茄钟、随记、统计、设置与提醒全部可用。
-- 随记支持精确到分钟的时间、按月归档日历、完成任务自动随记，以及每日随记提醒（默认 23:00，可在设置中调整）。
+- 随记支持精确到分钟的时间、按月归档日历，以及每日随记提醒（默认 23:00，可在设置中调整）。
 - 提醒通过 Android 系统通知送达，由 `AlarmManager` 排期，应用退到后台或关闭后仍会按时弹出；提醒计划只保存在本机，不会推送到任何外部服务。
 - 随记可上传图片、视频、录音和任意类型文件，视频点击后在全屏浮层中播放；也可直接调用系统相机拍照、录像，或使用手机麦克风实时录音。所有附件均保留原始文件，不压缩、不转码，单条随记最多 12 个附件。
 - 随记编辑器提供 Markdown 快捷工具栏，支持粗体、斜体、标题、列表、待办、引用、代码与链接。
@@ -25,8 +25,8 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 输出：
 
 ```text
-release/focusbox-android-1.9.1.apk
-release/focusbox-android-1.9.1.apk.sha256
+release/focusbox-android-1.9.2.apk
+release/focusbox-android-1.9.2.apk.sha256
 ```
 
 脚本会自动使用 `.tools/jdk` 与 `.tools/android-sdk`，也支持通过 `JAVA_HOME`、`ANDROID_SDK_ROOT` 指定。签名沿用仓库内的 `keystore/focusbox.jks`，因此可以覆盖安装旧版本。

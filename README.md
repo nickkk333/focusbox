@@ -1,4 +1,4 @@
-﻿# 专注盒子 FocusBox
+# 专注盒子 FocusBox
 
 一个把 **随记**、**番茄钟** 与 **任务清单** 放在一起的 Android 离线效率工具，参考了 [Pomotroid](https://github.com/Splode/pomotroid)、[Memos](https://github.com/usememos/memos) 与 [Super Productivity](https://github.com/super-productivity/super-productivity) 的核心体验。
 
@@ -13,13 +13,13 @@ Android 应用完全离线，不需要服务器、不需要登录，也不会默
 Android 安装包：
 
 ```text
-release/focusbox-android-1.9.1.apk
+release/focusbox-android-1.9.2.apk
 ```
 
 Windows 桌面安装包：
 
 ```text
-release/focusbox-desktop-setup-1.9.1.exe
+release/focusbox-desktop-setup-1.9.2.exe
 ```
 
 把 APK 传到手机安装，允许「安装未知来源应用」即可。应用最低支持 Android 7.0（API 24）。
@@ -44,7 +44,7 @@ release/focusbox-desktop-setup-1.9.1.exe
 - 优先级、开始日期、截止日期、预计时长、备注与子任务
 - 手动记录投入时间，自动汇总番茄专注时长
 - 按状态、项目、优先级筛选，支持关键词搜索
-- 任务详情自动保存；完成任务时自动写入当天随记，记录任务名称与该任务的专注时长
+- 任务详情自动保存；完成任务或每日打卡仅更新任务状态与统计，不自动写入随记
 
 ### 番茄钟
 - 专注 / 短休息 / 长休息三种模式
@@ -92,7 +92,7 @@ release/focusbox-desktop-setup-1.9.1.exe
 
 ## 电脑浏览器与跨设备同步
 
-Windows 桌面版提供安装包 `focusbox-desktop-setup-1.9.1.exe`。安装到当前用户的 C 盘目录后：
+Windows 桌面版提供安装包 `focusbox-desktop-setup-1.9.2.exe`。安装到当前用户的 C 盘目录后：
 
 - 浏览器访问 `http://localhost:8130`；
 - 开机登录 Windows 后自动启动后台服务，不显示控制台窗口；
@@ -176,7 +176,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
 powershell -ExecutionPolicy Bypass -File scripts\publish-release.ps1
 ```
 
-发布脚本会读取 `AndroidManifest.xml` 中的版本号，创建 `v1.9.1` 形式的 Release，并上传 APK、Windows 桌面安装包及各自的 SHA-256 校验文件；如果存在 `scripts/release-notes-v1.9.1.md`，会自动作为 Release 说明。请务必使用仓库内的 `android/keystore/focusbox.jks` 签名，否则系统会拒绝覆盖安装。
+发布脚本会读取 `AndroidManifest.xml` 中的版本号，创建 `v1.9.2` 形式的 Release，并上传 APK、Windows 桌面安装包及各自的 SHA-256 校验文件；如果存在 `scripts/release-notes-v1.9.2.md`，会自动作为 Release 说明。请务必使用仓库内的 `android/keystore/focusbox.jks` 签名，否则系统会拒绝覆盖安装。
 
 应用内更新只接受 `https://github.com/...` 的 APK 地址，并在安装前用 `PackageManager` 校验包名与版本号；不会自动静默安装，仍由用户在系统安装器中确认。
 
@@ -205,8 +205,8 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 输出：
 
 ```text
-release/focusbox-android-1.9.1.apk
-release/focusbox-android-1.9.1.apk.sha256
+release/focusbox-android-1.9.2.apk
+release/focusbox-android-1.9.2.apk.sha256
 ```
 
 ### Windows 桌面安装包
@@ -220,8 +220,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
 输出：
 
 ```text
-release/focusbox-desktop-setup-1.9.1.exe
-release/focusbox-desktop-setup-1.9.1.exe.sha256
+release/focusbox-desktop-setup-1.9.2.exe
+release/focusbox-desktop-setup-1.9.2.exe.sha256
 ```
 
 安装包会把 Node 服务端打包成 `FocusBoxDesktop.exe`，设置为 Windows GUI 子系统，并写入当前用户的启动项。自动更新从 GitHub Releases 读取同版本号的桌面安装包和 SHA-256 文件。

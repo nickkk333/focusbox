@@ -11,7 +11,7 @@
 const STORAGE_KEY = 'focusbox.local.v2';
 const NOTIFICATIONS_KEY = 'focusbox.local.notifications.v2';
 // 与 package.json / MainActivity 的发布版本一致；离线 APK 没有运行时配置文件，故内置常量。
-const VERSION = '1.9.1';
+const VERSION = '1.9.2';
 const PALETTE = ['#ef5b4c', '#f59e0b', '#2f9e79', '#4c7bf4', '#8b5cf6', '#ec4899', '#14b8a6', '#64748b'];
 const MODES = ['focus', 'short', 'long'];
 const TASK_TYPES = ['single', 'daily'];
@@ -77,7 +77,7 @@ const WELCOME_MEMO = `# 欢迎使用专注盒子
 2. 到「番茄钟」页选择任务，开始一个 25 分钟的专注。
 3. 灵感闪现时，去「随记」页随手记录，支持 Markdown 与 #标签。
 
-> 小提示：番茄钟完成后会自动记录专注时长，并同步到任务和统计中；任务完成时也会自动写入当天随记。
+> 小提示：番茄钟完成后会自动记录专注时长，并同步到任务和统计中。
 
 #使用指南 #专注`;
 
@@ -1735,9 +1735,7 @@ export function createLocalApi({
     if (finalStart && finalDue && finalStart > finalDue) throw httpError(400, '开始日期不能晚于截止日期');
     if (task.taskType === 'daily' && !finalDue) throw httpError(400, '每日打卡任务需要设置结束日期');
     updates.updatedAt = nowIso();
-    const wasDone = task.status === 'done';
     Object.assign(task, updates);
-    if (updates.status === 'done' && !wasDone) recordTaskCompletionMemo(task);
     // 调整每日打卡任务时间段后，清掉落在区间外的打卡记录。
     if (task.taskType === 'daily' && ('startDate' in updates || 'dueDate' in updates)) {
       if (finalStart) state.checkins = state.checkins.filter((c) => !(c.taskId === id && c.date < finalStart));
@@ -1770,7 +1768,6 @@ export function createLocalApi({
         state.checkins.push(checkin);
         clearDeleted('checkins', checkin.id);
       }
-      if (checked && date === localDateKey(nowDate())) recordTaskCompletionMemo(task, { daily: true });
       touchTask(id);
       const checkins = state.checkins.filter((c) => c.taskId === id).map((c) => c.date).sort();
       persist();
@@ -1785,7 +1782,6 @@ export function createLocalApi({
     task.status = status;
     task.completedAt = status === 'done' ? nowIso() : null;
     task.updatedAt = nowIso();
-    if (status === 'done') recordTaskCompletionMemo(task);
     persist();
     return { task: mapTask(task) };
   }
@@ -1907,48 +1903,6 @@ export function createLocalApi({
   }
 
   /* ---------- memos ---------- */
-
-  function formatFocusText(seconds) {
-    const minutes = Math.round((Number(seconds) || 0) / 60);
-    if (minutes < 60) return `${minutes} 分钟`;
-    const hours = Math.floor(minutes / 60);
-    const rest = minutes % 60;
-    return rest ? `${hours} 小时 ${rest} 分` : `${hours} 小时`;
-  }
-
-  function taskFocusSeconds(taskId) {
-    return state.sessions
-      .filter((session) => session.taskId === taskId && session.mode === 'focus' && session.completed === true)
-      .reduce((sum, session) => sum + (Number(session.durationSeconds) || 0), 0);
-  }
-
-  function addAutoMemo(content) {
-    const text = asText(content, { max: 50000 }).trim();
-    if (!text) return;
-    const now = minuteIso(nowIso());
-    state.memos.push({
-      id: nextId(state.memos, 'memos'),
-      content: text,
-      tags: extractTags(text),
-      pinned: false,
-      archived: false,
-      attachments: [],
-      createdAt: now,
-      updatedAt: now,
-    });
-  }
-
-  function localDateKey(date) {
-    const value = date instanceof Date ? date : new Date(date);
-    const pad = (number) => String(number).padStart(2, '0');
-    return `${value.getFullYear()}-${pad(value.getMonth() + 1)}-${pad(value.getDate())}`;
-  }
-
-  // 任务完成时自动写入一条随记，内容包含任务名称与专注时长。
-  function recordTaskCompletionMemo(task, { daily = false } = {}) {
-    const seconds = taskFocusSeconds(task.id);
-    addAutoMemo(`${daily ? '完成每日任务' : '完成任务'}「${task.title}」，专注时长 ${formatFocusText(seconds)}。`);
-  }
 
   function listMemos(q) {
     let archivedFilter;
