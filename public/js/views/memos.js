@@ -39,6 +39,7 @@ const MAX_ATTACHMENTS = 12;
 let lightboxEl = null;
 let lightboxKeyHandler = null;
 let lightboxBackUnregister = null;
+let lightboxCleanup = null;
 
 let galleryEl = null;
 let galleryKeyHandler = null;
@@ -271,6 +272,10 @@ function closeLightbox() {
     document.removeEventListener('keydown', lightboxKeyHandler);
     lightboxKeyHandler = null;
   }
+  if (lightboxCleanup) {
+    lightboxCleanup();
+    lightboxCleanup = null;
+  }
   if (!lightboxEl) return;
   lightboxEl.querySelectorAll('video, audio').forEach((node) => {
     try {
@@ -283,6 +288,294 @@ function closeLightbox() {
   lightboxEl.remove();
   lightboxEl = null;
   document.body.classList.remove('lightbox-open');
+}
+
+const MAX_IMAGE_SCALE = 5;
+const DOUBLE_TAP_SCALE = 2.5;
+const DOUBLE_TAP_DELAY = 320;
+const DOUBLE_TAP_DISTANCE = 36;
+
+/** 图片查看：支持双指捏合缩放、双击放大/还原、放大后拖动以及长图上下拖动。 */
+function enableImageZoom(stage, img) {
+  let scale = 1;
+  let x = 0;
+  let y = 0;
+  let animFrame = 0;
+  let gesture = null;
+  let moved = false;
+  let lastTap = null;
+  const pointers = new Map();
+
+  function metrics() {
+    const width = stage.clientWidth;
+    const height = stage.clientHeight;
+    const naturalWidth = img.naturalWidth;
+    const naturalHeight = img.naturalHeight;
+    if (!width || !height || !naturalWidth || !naturalHeight) return null;
+    return { width, height, imageWidth: width, imageHeight: width * (naturalHeight / naturalWidth) };
+  }
+
+  function clamp(view, box) {
+    const scaledWidth = box.imageWidth * view.scale;
+    const scaledHeight = box.imageHeight * view.scale;
+    if (scaledWidth <= box.width) view.x = (box.width - scaledWidth) / 2;
+    else view.x = Math.min(0, Math.max(box.width - scaledWidth, view.x));
+    if (scaledHeight <= box.height) view.y = (box.height - scaledHeight) / 2;
+    else view.y = Math.min(0, Math.max(box.height - scaledHeight, view.y));
+    return view;
+  }
+
+  function clampState(box) {
+    const view = clamp({ scale, x, y }, box);
+    x = view.x;
+    y = view.y;
+  }
+
+  function apply() {
+    img.style.transform = `translate3d(${x}px, ${y}px, 0) scale(${scale})`;
+  }
+
+  function stopAnimation() {
+    if (animFrame) {
+      cancelAnimationFrame(animFrame);
+      animFrame = 0;
+    }
+  }
+
+  function animateTo(target) {
+    const box = metrics();
+    if (!box) return;
+    clamp(target, box);
+    stopAnimation();
+    const from = { scale, x, y };
+    const startedAt = performance.now();
+    const duration = 220;
+    const step = (now) => {
+      const progress = Math.min(1, (now - startedAt) / duration);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      scale = from.scale + (target.scale - from.scale) * eased;
+      x = from.x + (target.x - from.x) * eased;
+      y = from.y + (target.y - from.y) * eased;
+      apply();
+      if (progress < 1) {
+        animFrame = requestAnimationFrame(step);
+      } else {
+        animFrame = 0;
+      }
+    };
+    animFrame = requestAnimationFrame(step);
+  }
+
+  function zoomAt(targetScale, focalX, focalY, animated) {
+    const box = metrics();
+    if (!box) return;
+    const nextScale = Math.min(MAX_IMAGE_SCALE, Math.max(1, targetScale));
+    const localX = (focalX - x) / scale;
+    const localY = (focalY - y) / scale;
+    const target = { scale: nextScale, x: focalX - nextScale * localX, y: focalY - nextScale * localY };
+    if (animated) {
+      animateTo(target);
+    } else {
+      stopAnimation();
+      scale = target.scale;
+      x = target.x;
+      y = target.y;
+      clampState(box);
+      apply();
+    }
+  }
+
+  function resetView() {
+    const box = metrics();
+    if (!box) return;
+    stopAnimation();
+    scale = 1;
+    x = 0;
+    y = 0;
+    clampState(box);
+    apply();
+  }
+
+  function onResize() {
+    const box = metrics();
+    if (!box) return;
+    stopAnimation();
+    if (scale <= 1.01) {
+      scale = 1;
+      x = 0;
+      y = 0;
+    }
+    clampState(box);
+    apply();
+  }
+
+  function pointOf(event) {
+    const rect = stage.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+
+  function distance(a, b) {
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  }
+
+  function midpoint(a, b) {
+    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+  }
+
+  function beginPinch() {
+    const [a, b] = [...pointers.values()];
+    const mid = midpoint(a, b);
+    gesture = {
+      type: 'pinch',
+      startDist: Math.max(1, distance(a, b)),
+      startScale: scale,
+      localX: (mid.x - x) / scale,
+      localY: (mid.y - y) / scale,
+    };
+    moved = true;
+    lastTap = null;
+  }
+
+  function onPointerDown(event) {
+    if (event.pointerType === 'mouse' && event.button !== 0) return;
+    if (!metrics() || pointers.size >= 2) return;
+    stopAnimation();
+    if (event.cancelable) event.preventDefault();
+    const point = pointOf(event);
+    pointers.set(event.pointerId, point);
+    try {
+      stage.setPointerCapture(event.pointerId);
+    } catch (_) {
+      /* 个别 WebView 不支持指针捕获，忽略即可 */
+    }
+    if (pointers.size === 1) {
+      moved = false;
+      gesture = {
+        type: 'pan',
+        startX: point.x,
+        startY: point.y,
+        originX: x,
+        originY: y,
+      };
+      stage.classList.add('is-dragging');
+    } else {
+      beginPinch();
+    }
+  }
+
+  function onPointerMove(event) {
+    if (!pointers.has(event.pointerId) || !gesture) return;
+    const point = pointOf(event);
+    pointers.set(event.pointerId, point);
+    const box = metrics();
+    if (!box) return;
+    if (event.cancelable) event.preventDefault();
+    if (gesture.type === 'pan' && pointers.size === 1) {
+      const dx = point.x - gesture.startX;
+      const dy = point.y - gesture.startY;
+      if (Math.abs(dx) > 4 || Math.abs(dy) > 4) moved = true;
+      x = gesture.originX + dx;
+      y = gesture.originY + dy;
+      clampState(box);
+      apply();
+      return;
+    }
+    if (gesture.type === 'pinch' && pointers.size >= 2) {
+      const [a, b] = [...pointers.values()];
+      const dist = Math.max(1, distance(a, b));
+      const mid = midpoint(a, b);
+      scale = Math.min(MAX_IMAGE_SCALE, Math.max(1, gesture.startScale * (dist / gesture.startDist)));
+      x = mid.x - scale * gesture.localX;
+      y = mid.y - scale * gesture.localY;
+      clampState(box);
+      apply();
+      moved = true;
+    }
+  }
+
+  function endPointer(event) {
+    if (!pointers.has(event.pointerId)) return;
+    const point = pointers.get(event.pointerId) || pointOf(event);
+    pointers.delete(event.pointerId);
+    try {
+      stage.releasePointerCapture(event.pointerId);
+    } catch (_) {
+      /* 忽略释放失败 */
+    }
+    if (gesture?.type === 'pinch') {
+      if (pointers.size === 1) {
+        const [remaining] = [...pointers.values()];
+        gesture = {
+          type: 'pan',
+          startX: remaining.x,
+          startY: remaining.y,
+          originX: x,
+          originY: y,
+        };
+      } else {
+        gesture = null;
+        stage.classList.remove('is-dragging');
+      }
+      lastTap = null;
+      return;
+    }
+    if (pointers.size === 0) {
+      gesture = null;
+      stage.classList.remove('is-dragging');
+      const isTap = event.type === 'pointerup' && !moved;
+      if (!isTap) {
+        lastTap = null;
+        return;
+      }
+      const now = performance.now();
+      if (
+        lastTap &&
+        now - lastTap.time <= DOUBLE_TAP_DELAY &&
+        Math.hypot(point.x - lastTap.x, point.y - lastTap.y) <= DOUBLE_TAP_DISTANCE
+      ) {
+        lastTap = null;
+        zoomAt(scale > 1.05 ? 1 : DOUBLE_TAP_SCALE, point.x, point.y, true);
+      } else {
+        lastTap = { time: now, x: point.x, y: point.y };
+      }
+    }
+  }
+
+  function onWheel(event) {
+    const box = metrics();
+    if (!box) return;
+    event.preventDefault();
+    const point = pointOf(event);
+    if (event.ctrlKey || event.metaKey) {
+      zoomAt(scale * Math.exp(-event.deltaY * 0.002), point.x, point.y, false);
+      return;
+    }
+    x -= event.deltaX;
+    y -= event.deltaY;
+    clampState(box);
+    apply();
+  }
+
+  const listeners = [
+    ['pointerdown', onPointerDown, { passive: false }],
+    ['pointermove', onPointerMove, { passive: false }],
+    ['pointerup', endPointer],
+    ['pointercancel', endPointer],
+    ['lostpointercapture', endPointer],
+    ['wheel', onWheel, { passive: false }],
+  ];
+  for (const [name, handler, options] of listeners) stage.addEventListener(name, handler, options);
+  img.addEventListener('load', onResize);
+  window.addEventListener('resize', onResize);
+  resetView();
+  if (img.complete) onResize();
+
+  return () => {
+    stopAnimation();
+    window.removeEventListener('resize', onResize);
+    img.removeEventListener('load', onResize);
+    for (const [name, handler, options] of listeners) stage.removeEventListener(name, handler, options);
+  };
 }
 
 function openLightbox(url, kind, name, attachment = null) {
@@ -351,6 +644,11 @@ function openLightbox(url, kind, name, attachment = null) {
   lightboxEl = overlay;
   document.body.appendChild(overlay);
   document.body.classList.add('lightbox-open');
+  const stage = overlay.querySelector('.memo-lightbox-body');
+  const image = overlay.querySelector('.memo-lightbox-media');
+  if (overlay.classList.contains('memo-lightbox-image-mode') && stage && image) {
+    lightboxCleanup = enableImageZoom(stage, image);
+  }
   const playable = overlay.querySelector('video, audio');
   if (playable) {
     // 用户点击才打开，允许带声音自动播放；被系统策略拦截时保留控制条。
