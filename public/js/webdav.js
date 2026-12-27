@@ -419,21 +419,21 @@ export async function testWebdav(config) {
   return true;
 }
 
-export async function listFileIds(config, url) {
-  const ids = new Set();
+export async function listFileNames(config, url) {
+  const names = new Set();
   let items = [];
   try {
     items = await propfind(config, url, 1);
   } catch (error) {
-    if (/不存在|HTTP 404/.test(error.message)) return ids;
+    if (/不存在|HTTP 404/.test(error.message)) return names;
     throw error;
   }
   for (const item of items) {
     if (item.isDir) continue;
     const name = lastSegment(item.href);
-    if (name) ids.add(name);
+    if (name) names.add(name);
   }
-  return ids;
+  return names;
 }
 
 function blobSliceToBase64(blob, start, end) {

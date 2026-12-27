@@ -13,13 +13,13 @@ Android 应用完全离线，不需要服务器、不需要登录，也不会默
 Android 安装包：
 
 ```text
-release/focusbox-android-1.9.2.apk
+release/focusbox-android-1.9.3.apk
 ```
 
 Windows 桌面安装包：
 
 ```text
-release/focusbox-desktop-setup-1.9.2.exe
+release/focusbox-desktop-setup-1.9.3.exe
 ```
 
 把 APK 传到手机安装，允许「安装未知来源应用」即可。应用最低支持 Android 7.0（API 24）。
@@ -92,7 +92,7 @@ release/focusbox-desktop-setup-1.9.2.exe
 
 ## 电脑浏览器与跨设备同步
 
-Windows 桌面版提供安装包 `focusbox-desktop-setup-1.9.2.exe`。安装到当前用户的 C 盘目录后：
+Windows 桌面版提供安装包 `focusbox-desktop-setup-1.9.3.exe`。安装到当前用户的 C 盘目录后：
 
 - 浏览器访问 `http://localhost:8130`；
 - 开机登录 Windows 后自动启动后台服务，不显示控制台窗口；
@@ -121,15 +121,15 @@ node desktop/server.mjs --port 8130 --host 127.0.0.1
 手机和电脑会共用 `<备份目录>/sync/`：
 
 ```text
-<备份目录>/sync/state.json          文本记录、设置、删除标记与设备信息
-<备份目录>/sync/media/<附件ID>      原始附件文件，按需上传 / 下载
+<备份目录>/sync/state.json              文本记录、设置、删除标记与设备信息
+<备份目录>/sync/media/<原始文件名>      原始附件文件，保留原文件名与后缀，按需上传 / 下载
 ```
 
 同步规则：
 
 - 按记录 ID 合并，同一条记录以 `updatedAt` 较新的版本为准；删除会在其他设备同步删除。
 - 两台设备同时修改同一条记录时采用最后修改时间；时间戳相同则用固定规则决胜，避免反复覆盖。
-- 附件只在需要时传输，始终保存原始文件；电脑端首次同步会从网盘下载手机上的附件。
+- 附件只在需要时传输，始终保存原始文件；网盘中的附件保留原始文件名与后缀，可以直接打开查看，重名附件会追加 `(2)`、`(3)` 区分。
 - 自动同步会在应用启动、回到前台和本地写入后触发，并每 2 分钟检查一次。手机端不要求常驻。
 - 电脑端默认只监听 `127.0.0.1`，不会暴露到局域网。若确实需要从其他电脑访问，可加 `--host 0.0.0.0`，并自行确保网络与访问安全。
 
@@ -141,14 +141,14 @@ node desktop/server.mjs --port 8130 --host 127.0.0.1
 
 ```text
 <备份目录>/2026-12/records.json
-<备份目录>/2026-12/media/<附件ID>
+<备份目录>/2026-12/media/<原始文件名>
 <备份目录>/2026-11/records.json
-<备份目录>/2026-11/media/<附件ID>
+<备份目录>/2026-11/media/<原始文件名>
 ```
 
 - 每次备份当前月份的全部数据，写入该月文件夹；同一个月再次备份会覆盖该月的 `records.json` 与附件文件。
 - 备份包含项目、任务、子任务、每日打卡、投入时间、全部随记（含归档、标签、附件元数据与原始时间戳）、专注记录与设置。
-- 图片、视频、录音与文件作为独立文件上传到 `media/`，避免把大文件塞进 JSON。
+- 图片、视频、录音与文件作为独立文件上传到 `media/`，保留原始文件名与后缀，网盘里可以直接点开查看；重名附件会追加 `(2)`、`(3)` 区分。
 - 网盘里的旧月份不会被应用删除；需要清理时请自行在网盘侧操作。
 - 恢复按月进行，按「记录 ID + 原始时间戳」合并到手机：不会清空手机上的新数据，也不会产生重复记录；附件会一并恢复到本机。
 - 随记时间精确到分钟，重复备份、删除后恢复或多次恢复都不会产生重复的时间点记录。
@@ -176,7 +176,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
 powershell -ExecutionPolicy Bypass -File scripts\publish-release.ps1
 ```
 
-发布脚本会读取 `AndroidManifest.xml` 中的版本号，创建 `v1.9.2` 形式的 Release，并上传 APK、Windows 桌面安装包及各自的 SHA-256 校验文件；如果存在 `scripts/release-notes-v1.9.2.md`，会自动作为 Release 说明。请务必使用仓库内的 `android/keystore/focusbox.jks` 签名，否则系统会拒绝覆盖安装。
+发布脚本会读取 `AndroidManifest.xml` 中的版本号，创建 `v1.9.3` 形式的 Release，并上传 APK、Windows 桌面安装包及各自的 SHA-256 校验文件；如果存在 `scripts/release-notes-v1.9.3.md`，会自动作为 Release 说明。请务必使用仓库内的 `android/keystore/focusbox.jks` 签名，否则系统会拒绝覆盖安装。
 
 应用内更新只接受 `https://github.com/...` 的 APK 地址，并在安装前用 `PackageManager` 校验包名与版本号；不会自动静默安装，仍由用户在系统安装器中确认。
 
@@ -205,8 +205,8 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 输出：
 
 ```text
-release/focusbox-android-1.9.2.apk
-release/focusbox-android-1.9.2.apk.sha256
+release/focusbox-android-1.9.3.apk
+release/focusbox-android-1.9.3.apk.sha256
 ```
 
 ### Windows 桌面安装包
@@ -220,8 +220,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
 输出：
 
 ```text
-release/focusbox-desktop-setup-1.9.2.exe
-release/focusbox-desktop-setup-1.9.2.exe.sha256
+release/focusbox-desktop-setup-1.9.3.exe
+release/focusbox-desktop-setup-1.9.3.exe.sha256
 ```
 
 安装包会把 Node 服务端打包成 `FocusBoxDesktop.exe`，设置为 Windows GUI 子系统，并写入当前用户的启动项。自动更新从 GitHub Releases 读取同版本号的桌面安装包和 SHA-256 文件。

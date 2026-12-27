@@ -4,10 +4,11 @@
    云端结构：
 
      <备份目录>/sync/state.json
-     <备份目录>/sync/media/<附件ID>
+     <备份目录>/sync/media/<原始文件名>
 
    - state.json 保存全部文本记录、设置、删除标记与设备信息，体积很小；
-   - 附件仍按原始文件单独上传，不压缩、不转码；
+   - 附件仍按原始文件单独上传，不压缩、不转码，并保留原始文件名和后缀，
+     网盘里可以直接打开查看；重名附件自动追加 (2)、(3)… 区分；
    - 合并按记录 ID + updatedAt 做 last-write-wins，删除使用墓碑（tombstone），
      因此手机和电脑各自离线修改后，下一次同步会收敛到同一份数据；
    - 同一时间戳的记录用稳定 JSON 决胜，避免两端反复覆盖；
@@ -16,12 +17,16 @@
 
 import { api } from './api.js';
 import { bus } from './bus.js';
-import { collectAttachments } from './backup.js';
+import {
+  buildRemoteAttachmentNames,
+  collectAttachments,
+  remoteAttachmentName,
+} from './backup.js';
 import { getMediaBlob, putMedia } from './media.js';
 import {
   downloadToBlob,
   ensureDirectory,
-  listFileIds,
+  listFileNames,
   loadWebdavConfig,
   remoteRoot,
   request,
@@ -179,7 +184,8 @@ function parseRemoteState(text) {
 
 async function syncMedia(config, mediaDir, snapshot, onProgress) {
   const attachments = collectAttachments(snapshot);
-  const remoteIds = await listFileIds(config, mediaDir);
+  const remoteNames = buildRemoteAttachmentNames(attachments);
+  const remoteFiles = await listFileNames(config, mediaDir);
 
   let uploadedMedia = 0;
   let downloadedMedia = 0;
@@ -187,7 +193,9 @@ async function syncMedia(config, mediaDir, snapshot, onProgress) {
   for (let index = 0; index < attachments.length; index += 1) {
     const attachment = attachments[index];
     const blob = await getMediaBlob(attachment.id);
-    const remoteHas = remoteIds.has(attachment.id);
+    const remoteName = remoteNames.get(String(attachment.id)) || remoteAttachmentName(attachment);
+    const remoteHas = remoteFiles.has(remoteName);
+    const remoteLegacyHas = remoteFiles.has(attachment.id);
     const label = `${index + 1}/${attachments.length}`;
 
     if (blob && !remoteHas) {
@@ -199,7 +207,7 @@ async function syncMedia(config, mediaDir, snapshot, onProgress) {
       });
       await uploadBlob(
         config,
-        `${mediaDir}/${encodeURIComponent(attachment.id)}`,
+        `${mediaDir}/${encodeURIComponent(remoteName)}`,
         blob,
         attachment.mime,
         (done, total) => {
@@ -216,16 +224,17 @@ async function syncMedia(config, mediaDir, snapshot, onProgress) {
       continue;
     }
 
-    if (!blob && remoteHas) {
+    if (!blob && (remoteHas || remoteLegacyHas)) {
       onProgress?.({
         phase: 'media',
         current: index + 1,
         total: attachments.length,
         message: `正在下载附件 ${label}`,
       });
+      const remotePath = remoteHas ? remoteName : attachment.id;
       const downloaded = await downloadToBlob(
         config,
-        `${mediaDir}/${encodeURIComponent(attachment.id)}`,
+        `${mediaDir}/${encodeURIComponent(remotePath)}`,
         attachment.mime
       );
       if (downloaded) {
@@ -241,7 +250,7 @@ async function syncMedia(config, mediaDir, snapshot, onProgress) {
       continue;
     }
 
-    if (!blob && !remoteHas) missingMedia += 1;
+    if (!blob && !remoteHas && !remoteLegacyHas) missingMedia += 1;
   }
 
   // 不在同步过程中清理本地附件，避免误删同步期间刚创建、尚未写入快照的文件。

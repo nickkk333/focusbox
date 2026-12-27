@@ -25,8 +25,8 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 输出：
 
 ```text
-release/focusbox-android-1.9.2.apk
-release/focusbox-android-1.9.2.apk.sha256
+release/focusbox-android-1.9.3.apk
+release/focusbox-android-1.9.3.apk.sha256
 ```
 
 脚本会自动使用 `.tools/jdk` 与 `.tools/android-sdk`，也支持通过 `JAVA_HOME`、`ANDROID_SDK_ROOT` 指定。签名沿用仓库内的 `keystore/focusbox.jks`，因此可以覆盖安装旧版本。
@@ -49,10 +49,11 @@ release/focusbox-android-1.9.2.apk.sha256
 
 ```text
 <备份目录>/YYYY-MM/records.json
-<备份目录>/YYYY-MM/media/<附件ID>
+<备份目录>/YYYY-MM/media/<原始文件名>
 ```
 
 - 备份当前月份的全部数据；同一月份再次备份会覆盖该月文件。
+- 附件保留原始文件名与后缀，网盘里可以直接打开查看；重名附件会追加 `(2)`、`(3)` 区分。
 - 云端旧月份不会被应用删除。
 - 恢复按记录 ID 与原始时间戳合并，不覆盖手机上更新的数据，也不会重复。
 - 「删除本机某月」只删除该月随记与对应附件，任务、项目和统计不受影响。
@@ -63,7 +64,7 @@ release/focusbox-android-1.9.2.apk.sha256
 
 ```text
 <备份目录>/sync/state.json
-<备份目录>/sync/media/<附件ID>
+<备份目录>/sync/media/<原始文件名>
 ```
 
 - `local-api.js` 新增 `GET /api/sync/export` 与 `POST /api/sync/merge`，负责导出本机记录、墓碑和设置时间戳，以及按记录合并远端状态。

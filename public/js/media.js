@@ -77,7 +77,7 @@ function requestResult(request) {
   });
 }
 
-function safeFileName(name, fallback) {
+export function safeFileName(name, fallback) {
   let text = String(name || '')
     .replace(/[\u0000-\u001f\u007f\\/:*?"<>|]/g, '_')
     .replace(/\s+/g, ' ')

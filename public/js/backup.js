@@ -4,22 +4,23 @@
    备份结构（云端只增不删，由用户自行在网盘侧管理）：
 
      <备份目录>/YYYY-MM/records.json
-     <备份目录>/YYYY-MM/media/<附件ID>
+     <备份目录>/YYYY-MM/media/<原始文件名>
 
    - 每月一个文件夹，同月再次备份会覆盖该月的 records.json 与媒体文件。
    - 备份包含全部项目、任务、子任务、打卡、时间记录、随记、附件元数据与设置。
-   - 图片 / 视频 / 录音 / 文件等附件单独上传，避免把大文件塞进 JSON。
+   - 图片 / 视频 / 录音 / 文件等附件单独上传，并保留原始文件名与后缀，
+     网盘里可以直接打开查看；重名附件自动追加 (2)、(3)… 区分。
    - 恢复按记录 ID + 原始时间戳合并，不删除手机上的新数据，也不会重复。
    - 传输层在 webdav.js：APK 走原生桥接，桌面浏览器走本地同源代理。
    ========================================================================== */
 
 import { api } from './api.js';
-import { getMediaBlob, putMedia, pruneMedia } from './media.js';
+import { getMediaBlob, putMedia, pruneMedia, safeFileName } from './media.js';
 import {
   currentMonthKey,
   downloadToBlob,
   ensureDirectory,
-  listFileIds,
+  listFileNames,
   loadWebdavConfig,
   monthLabel,
   propfind,
@@ -70,6 +71,101 @@ export function collectAttachments(snapshot) {
   return [...map.values()];
 }
 
+const MIME_EXTENSIONS = {
+  'image/jpeg': 'jpg',
+  'image/jpg': 'jpg',
+  'image/png': 'png',
+  'image/gif': 'gif',
+  'image/webp': 'webp',
+  'image/bmp': 'bmp',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
+  'image/svg+xml': 'svg',
+  'image/avif': 'avif',
+  'video/mp4': 'mp4',
+  'video/x-m4v': 'm4v',
+  'video/quicktime': 'mov',
+  'video/webm': 'webm',
+  'video/x-matroska': 'mkv',
+  'video/3gpp': '3gp',
+  'audio/mpeg': 'mp3',
+  'audio/mp4': 'm4a',
+  'audio/x-m4a': 'm4a',
+  'audio/aac': 'aac',
+  'audio/wav': 'wav',
+  'audio/x-wav': 'wav',
+  'audio/ogg': 'ogg',
+  'audio/opus': 'opus',
+  'audio/flac': 'flac',
+  'audio/amr': 'amr',
+  'application/pdf': 'pdf',
+  'text/plain': 'txt',
+  'text/markdown': 'md',
+  'application/json': 'json',
+  'application/zip': 'zip',
+  'application/msword': 'doc',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document': 'docx',
+  'application/vnd.ms-excel': 'xls',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': 'xlsx',
+  'application/vnd.ms-powerpoint': 'ppt',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx',
+};
+
+function attachmentExtension(attachment) {
+  const mime = String(attachment?.mime || '').split(';')[0].trim().toLowerCase();
+  if (MIME_EXTENSIONS[mime]) return MIME_EXTENSIONS[mime];
+  if (attachment?.kind === 'image') return 'jpg';
+  if (attachment?.kind === 'video') return 'mp4';
+  if (attachment?.kind === 'audio') return 'm4a';
+  return '';
+}
+
+function withExtension(name, attachment) {
+  const text = String(name || '');
+  const dot = text.lastIndexOf('.');
+  if (dot > 0 && dot < text.length - 1 && text.length - dot <= 16) return text;
+  const ext = attachmentExtension(attachment);
+  return ext ? `${text}.${ext}` : text;
+}
+
+function withDuplicateSuffix(name, index) {
+  const dot = name.lastIndexOf('.');
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  return `${stem} (${index})${ext}`;
+}
+
+/** 网盘上的附件文件名：保留原始文件名与后缀，缺少后缀时按类型补上。 */
+export function remoteAttachmentName(attachment) {
+  const id = String(attachment?.id || '');
+  const fallback = id ? `附件-${id}` : '附件';
+  return withExtension(safeFileName(attachment?.name || '', fallback), attachment);
+}
+
+/**
+ * 为一组附件生成网盘文件名映射（附件 ID -> 文件名）。
+ * 重名时按附件 ID 排序追加 (2)、(3)…，保证不同设备得到相同结果。
+ */
+export function buildRemoteAttachmentNames(attachments) {
+  const list = (Array.isArray(attachments) ? attachments : [])
+    .filter((item) => item && item.id)
+    .sort((left, right) => String(left.id).localeCompare(String(right.id)));
+  const used = new Set();
+  const names = new Map();
+  for (const attachment of list) {
+    const base = remoteAttachmentName(attachment);
+    let candidate = base;
+    let index = 2;
+    while (used.has(candidate.toLowerCase())) {
+      candidate = withDuplicateSuffix(base, index);
+      index += 1;
+    }
+    used.add(candidate.toLowerCase());
+    names.set(String(attachment.id), candidate);
+  }
+  return names;
+}
+
 function hrefName(href) {
   let pathname = String(href || '').trim();
   if (/^https?:\/\//i.test(pathname)) {
@@ -115,14 +211,16 @@ export async function backupCurrentMonth(config, onProgress) {
   onProgress?.({ phase: 'snapshot', message: '正在整理本机数据…' });
   const snapshot = await api.get('/api/data/export');
   const attachments = collectAttachments(snapshot);
-  const existing = await listFileIds(normalized, mediaDir);
+  const remoteNames = buildRemoteAttachmentNames(attachments);
+  const existing = await listFileNames(normalized, mediaDir);
 
   let uploaded = 0;
   let skipped = 0;
   let missing = 0;
   for (let index = 0; index < attachments.length; index += 1) {
     const attachment = attachments[index];
-    if (existing.has(attachment.id)) {
+    const remoteName = remoteNames.get(String(attachment.id)) || remoteAttachmentName(attachment);
+    if (existing.has(remoteName)) {
       skipped += 1;
       continue;
     }
@@ -139,7 +237,7 @@ export async function backupCurrentMonth(config, onProgress) {
     });
     await uploadBlob(
       normalized,
-      `${mediaDir}/${encodeURIComponent(attachment.id)}`,
+      `${mediaDir}/${encodeURIComponent(remoteName)}`,
       blob,
       attachment.mime,
       (done, total) => {
@@ -213,6 +311,7 @@ export async function restoreCloudMonth(config, month, onProgress) {
     Array.isArray(records?.media) && records.media.length
       ? records.media
       : collectAttachments(snapshot);
+  const remoteNames = buildRemoteAttachmentNames(media);
   let restoredMedia = 0;
   let skippedMedia = 0;
   let missingMedia = 0;
@@ -238,11 +337,17 @@ export async function restoreCloudMonth(config, month, onProgress) {
           : item?.kind === 'image'
             ? 'image/jpeg'
             : 'application/octet-stream';
-    const blob = await downloadToBlob(
+    const mime = String(item?.mime || fallbackMime);
+    const remoteName = remoteNames.get(id) || remoteAttachmentName({ ...item, id });
+    // 新备份按原始文件名保存；旧备份仍兼容按附件 ID 命名的文件。
+    let blob = await downloadToBlob(
       normalized,
-      `${monthDir}/media/${encodeURIComponent(id)}`,
-      String(item?.mime || fallbackMime)
+      `${monthDir}/media/${encodeURIComponent(remoteName)}`,
+      mime
     );
+    if (!blob) {
+      blob = await downloadToBlob(normalized, `${monthDir}/media/${encodeURIComponent(id)}`, mime);
+    }
     if (!blob) {
       missingMedia += 1;
       continue;
