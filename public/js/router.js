@@ -1,6 +1,7 @@
 import { loadingState, errorState } from './components.js';
 import { bus } from './bus.js';
 import * as todayView from './views/today.js';
+import * as goalsView from './views/goals.js';
 import * as tasksView from './views/tasks.js';
 import * as pomodoroView from './views/pomodoro.js';
 import * as memosView from './views/memos.js';
@@ -17,6 +18,11 @@ const ROUTES = {
     title: '任务',
     subtitle: '拆解目标，一件一件完成',
     view: tasksView,
+  },
+  goals: {
+    title: '目标',
+    subtitle: '把大目标拆成小目标，每一步都有记录',
+    view: goalsView,
   },
   pomodoro: {
     title: '番茄钟',

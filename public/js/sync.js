@@ -128,6 +128,7 @@ function comparableState(state) {
   }
   return JSON.stringify({
     projects: snapshot.projects,
+    goals: snapshot.goals,
     tasks: snapshot.tasks,
     checkins: snapshot.checkins,
     subtasks: snapshot.subtasks,

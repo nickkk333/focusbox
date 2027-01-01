@@ -48,6 +48,7 @@ let galleryBackUnregister = null;
 let cache = {
   memos: [],
   tags: [],
+  goals: [],
 };
 
 function pad2(value) {
@@ -166,10 +167,31 @@ function memoCheckinBadgeHtml(memo, { editLink = false } = {}) {
   `;
 }
 
+function memoGoalBadgeHtml(memo) {
+  if (!memo.goalId) return '';
+  return `
+    <a class="memo-goal-link" href="#/goals?goal=${memo.goalId}" title="查看关联目标">
+      ${icon('target', 12)}
+      <span class="memo-goal-title">${esc(memo.goalTitle || '关联目标')}</span>
+      ${icon('arrow-right', 12)}
+    </a>
+  `;
+}
+
+function goalOptions(selected) {
+  const options = cache.goals.map((goal) => {
+    const depth = Math.max(0, Number(goal.depth) || 0);
+    const label = `${'　'.repeat(depth)}${depth ? '└ ' : ''}${goal.title}`;
+    return `<option value="${goal.id}" title="${esc(goal.pathTitle || goal.title)}" ${String(selected) === String(goal.id) ? 'selected' : ''}>${esc(label)}</option>`;
+  });
+  return `<option value="">不关联目标</option>${options.join('')}`;
+}
+
 function memoCardHtml(memo) {
   const hasContent = Boolean(String(memo.content || '').trim());
   const mediaCount = Array.isArray(memo.attachments) ? memo.attachments.length : 0;
   const checkinBadge = memoCheckinBadgeHtml(memo);
+  const goalBadge = memoGoalBadgeHtml(memo);
   return `
     <article class="memo-card ${memo.pinned ? 'pinned' : ''}" data-memo-id="${memo.id}">
       <div class="memo-card-head">
@@ -196,7 +218,7 @@ function memoCardHtml(memo) {
       </div>
       ${hasContent ? `<div class="memo-content md">${renderMarkdown(memo.content)}</div>` : ''}
       ${memoMediaHtml(memo)}
-      ${checkinBadge ? `<div class="memo-checkin-row">${checkinBadge}</div>` : ''}
+      ${checkinBadge || goalBadge ? `<div class="memo-checkin-row memo-link-row">${checkinBadge}${goalBadge}</div>` : ''}
       ${
         memo.tags.length
           ? `<div class="tag-row memo-tags">${memo.tags
@@ -1197,12 +1219,14 @@ export async function render(container) {
     memoFilters.date = '';
   }
 
-  const [memoData, tagData] = await Promise.all([
+  const [memoData, tagData, goalData] = await Promise.all([
     api.get(`/api/memos?archived=${memoFilters.archived ? 'all' : '0'}`),
     api.get('/api/memos/tags'),
+    api.get('/api/goals'),
   ]);
   cache.memos = memoData.memos || [];
   cache.tags = tagData.tags || [];
+  cache.goals = goalData.goals || [];
 
   const activeCount = (tagData.tags || []).reduce((sum, tag) => sum + tag.count, 0);
 
@@ -1263,7 +1287,13 @@ export async function render(container) {
                   <button type="button" class="btn btn-ghost btn-sm" data-capture-media="video">${icon('video', 15)}录像</button>
                   <button type="button" class="btn btn-ghost btn-sm memo-record-btn" data-record-audio>${icon('mic', 15)}<span class="memo-rec-label" data-rec-label>录音</span></button>
                 </div>
-                <span class="tag-preview" id="tag-preview"></span>
+                <div class="memo-composer-meta-row">
+                  <label class="memo-goal-select">
+                    ${icon('target', 15)}
+                    <select class="select select-sm" id="memo-goal-select" aria-label="关联目标">${goalOptions('')}</select>
+                  </label>
+                  <span class="tag-preview" id="tag-preview"></span>
+                </div>
               </div>
               <button type="button" class="btn btn-primary" id="memo-save">${icon('plus', 16)}发布随记</button>
             </div>
@@ -1478,15 +1508,18 @@ export async function render(container) {
       return;
     }
     const button = container.querySelector('#memo-save');
+    const goalSelect = container.querySelector('#memo-goal-select');
     button.disabled = true;
     try {
       await api.post('/api/memos', {
         content,
         attachments: composerAttachments.map(attachmentMeta),
+        goalId: goalSelect?.value ? Number(goalSelect.value) : null,
       });
       composerAttachments = [];
       renderPendingMedia();
       memoInput.value = '';
+      if (goalSelect) goalSelect.value = '';
       updateTagPreview();
       toast('随记已发布', 'success');
       refresh();
@@ -1666,6 +1699,10 @@ export async function render(container) {
           }
           <textarea class="textarea memo-input memo-edit-input" name="content" rows="2" maxlength="50000" autofocus>${esc(memo.content)}</textarea>
           ${markdownToolbarHtml()}
+          <label class="field memo-goal-field">
+            <span>关联目标</span>
+            <select class="select" name="goalId">${goalOptions(memo.goalId)}</select>
+          </label>
           <div class="memo-edit-media">
             <div class="memo-edit-media-head">
               <strong>附件（原文件保存，不压缩）</strong>
@@ -1703,6 +1740,7 @@ export async function render(container) {
       onMount(root, close) {
         const form = root.querySelector('#edit-memo-form');
         const contentEl = form.elements.content;
+        const goalEl = form.elements.goalId;
         const editBox = root.querySelector('#edit-pending-media');
         const saveHint = root.querySelector('[data-save-hint]');
         const saveButton = form.querySelector('button[type="submit"]');
@@ -1730,6 +1768,7 @@ export async function render(container) {
           JSON.stringify({
             content: contentEl.value.trim(),
             attachments: editAttachments.map(attachmentMeta),
+            goalId: goalEl ? goalEl.value : '',
           });
         let savedSignature = currentSignature();
 
@@ -1789,7 +1828,7 @@ export async function render(container) {
             setSaveHint('写点什么，或添加图片、录音或文件', 'error');
             return false;
           }
-          const signature = JSON.stringify({ content, attachments });
+          const signature = JSON.stringify({ content, attachments, goalId: goalEl ? goalEl.value : '' });
           if (signature === savedSignature) {
             saveError = '';
             updateSaveState();
@@ -1801,7 +1840,11 @@ export async function render(container) {
           saveError = '';
           updateSaveState();
           try {
-            await api.patch(`/api/memos/${memo.id}`, { content, attachments });
+            await api.patch(`/api/memos/${memo.id}`, {
+              content,
+              attachments,
+              goalId: goalEl?.value ? Number(goalEl.value) : null,
+            });
             savedSignature = signature;
             saved = true;
             hasSaved = true;
@@ -1929,6 +1972,7 @@ export async function render(container) {
           autoGrowTextarea(contentEl);
           scheduleAutoSave(700);
         });
+        goalEl?.addEventListener('change', () => scheduleAutoSave(250));
 
         root.querySelector('[data-cancel]').addEventListener('click', () => {
           clearTimeout(autoSaveTimer);

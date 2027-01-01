@@ -11,12 +11,13 @@
 const STORAGE_KEY = 'focusbox.local.v2';
 const NOTIFICATIONS_KEY = 'focusbox.local.notifications.v2';
 // 与 package.json / MainActivity 的发布版本一致；离线 APK 没有运行时配置文件，故内置常量。
-const VERSION = '1.9.4';
+const VERSION = '1.9.5';
 const PALETTE = ['#ef5b4c', '#f59e0b', '#2f9e79', '#4c7bf4', '#8b5cf6', '#ec4899', '#14b8a6', '#64748b'];
 const MODES = ['focus', 'short', 'long'];
 const TASK_TYPES = ['single', 'daily'];
 const SYNC_COLLECTIONS = [
   'projects',
+  'goals',
   'tasks',
   'checkins',
   'subtasks',
@@ -468,6 +469,7 @@ export function createLocalApi({
   // 内部状态即「v2 快照」的数据部分，字段与 backup.snapshot() 完全一致。
   const state = {
     projects: [],
+    goals: [],
     tasks: [],
     checkins: [],
     subtasks: [],
@@ -625,6 +627,7 @@ export function createLocalApi({
   function syncCounts() {
     return {
       projects: state.projects.length,
+      goals: state.goals.length,
       tasks: state.tasks.length,
       memos: state.memos.length,
       sessions: state.sessions.length,
@@ -652,6 +655,7 @@ export function createLocalApi({
       version: 2,
       exportedAt: nowIso(),
       projects: state.projects.slice().sort(byId).map((p) => ({ ...p })),
+      goals: state.goals.slice().sort(byId).map((g) => ({ ...g })),
       tasks: state.tasks.slice().sort(byId).map((t) => ({ ...t })),
       checkins: state.checkins.slice().sort(byId).map((c) => ({ ...c })),
       subtasks: state.subtasks.slice().sort(byId).map((s) => ({ ...s })),
@@ -1203,6 +1207,7 @@ export function createLocalApi({
       },
     ];
     state.tasks = [];
+    state.goals = [];
     state.checkins = [];
     state.subtasks = [];
     state.timeEntries = [];
@@ -1228,6 +1233,7 @@ export function createLocalApi({
         if (data && typeof data === 'object') {
           const hadSyncMeta = Boolean(data.sync && typeof data.sync === 'object');
           state.projects = Array.isArray(data.projects) ? data.projects : [];
+          state.goals = Array.isArray(data.goals) ? data.goals : [];
           state.tasks = Array.isArray(data.tasks) ? data.tasks : [];
           state.checkins = Array.isArray(data.checkins) ? data.checkins : [];
           state.subtasks = Array.isArray(data.subtasks) ? data.subtasks : [];
@@ -1275,6 +1281,7 @@ export function createLocalApi({
       buildSeed();
     } else {
       state.projects = [];
+      state.goals = [];
       state.tasks = [];
       state.checkins = [];
       state.subtasks = [];
@@ -1325,9 +1332,15 @@ export function createLocalApi({
     return fields;
   }
 
+  function memoGoalId(row) {
+    return asInt(row?.goalId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 }) || null;
+  }
+
   function mapMemo(row) {
     const link = memoCheckinFields(row);
     const task = link.checkinTaskId ? state.tasks.find((t) => t.id === link.checkinTaskId) : null;
+    const goalId = memoGoalId(row);
+    const goal = goalId ? state.goals.find((g) => g.id === goalId) : null;
     return {
       id: row.id,
       content: row.content,
@@ -1338,9 +1351,106 @@ export function createLocalApi({
       checkinTaskId: link.checkinTaskId,
       checkinDate: link.checkinDate,
       checkinTaskTitle: task ? task.title : null,
+      goalId: goal ? goal.id : null,
+      goalTitle: goal ? goal.title : null,
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
     };
+  }
+
+  function validateMemoGoalId(value) {
+    const goalId = parseId(value);
+    if (!state.goals.some((g) => g.id === goalId)) throw httpError(400, '关联的目标不存在');
+    return goalId;
+  }
+
+  function memoGoalPath(goal) {
+    const titles = [];
+    const seen = new Set();
+    let current = goal;
+    while (current && !seen.has(current.id)) {
+      seen.add(current.id);
+      titles.unshift(current.title);
+      current = current.parentId != null ? state.goals.find((g) => g.id === current.parentId) : null;
+    }
+    return titles.join(' / ');
+  }
+
+  function mapGoal(goal) {
+    const project = goal.projectId != null ? state.projects.find((p) => p.id === goal.projectId) : null;
+    const parent = goal.parentId != null ? state.goals.find((g) => g.id === goal.parentId) : null;
+    const children = state.goals.filter((g) => g.parentId === goal.id);
+    const descendantIds = new Set();
+    const queue = children.slice();
+    while (queue.length) {
+      const item = queue.pop();
+      if (descendantIds.has(item.id)) continue;
+      descendantIds.add(item.id);
+      for (const child of state.goals) {
+        if (child.parentId === item.id && !descendantIds.has(child.id)) queue.push(child);
+      }
+    }
+    const subtreeIds = new Set([goal.id, ...descendantIds]);
+    const descendants = state.goals.filter((g) => descendantIds.has(g.id));
+    const doneDescendants = descendants.filter((g) => g.status === 'done').length;
+    const memos = state.memos.filter((m) => m.goalId === goal.id).length;
+    const subtreeMemos = state.memos.filter((m) => m.goalId != null && subtreeIds.has(m.goalId)).length;
+    let depth = 0;
+    let cursor = parent;
+    const seen = new Set([goal.id]);
+    while (cursor && !seen.has(cursor.id)) {
+      seen.add(cursor.id);
+      depth += 1;
+      cursor = cursor.parentId != null ? state.goals.find((g) => g.id === cursor.parentId) : null;
+    }
+    const progress =
+      descendants.length > 0
+        ? Math.round((doneDescendants / descendants.length) * 100)
+        : goal.status === 'done'
+          ? 100
+          : 0;
+    return {
+      id: goal.id,
+      projectId: goal.projectId,
+      projectName: project ? project.name : null,
+      projectColor: project ? project.color : null,
+      parentId: goal.parentId,
+      parentTitle: parent ? parent.title : null,
+      pathTitle: memoGoalPath(goal),
+      depth,
+      title: goal.title,
+      notes: goal.notes || '',
+      status: goal.status === 'done' ? 'done' : 'open',
+      childCount: children.length,
+      descendantCount: descendants.length,
+      doneCount: doneDescendants,
+      progress,
+      memoCount: memos,
+      subtreeMemoCount: subtreeMemos,
+      completedAt: goal.completedAt,
+      createdAt: goal.createdAt,
+      updatedAt: goal.updatedAt,
+    };
+  }
+
+  function goalComparator(a, b) {
+    if (a.createdAt !== b.createdAt) return a.createdAt < b.createdAt ? -1 : 1;
+    return a.id - b.id;
+  }
+
+  function goalDescendantIds(goalId) {
+    const result = new Set([goalId]);
+    const queue = [goalId];
+    while (queue.length) {
+      const current = queue.pop();
+      for (const goal of state.goals) {
+        if (goal.parentId === current && !result.has(goal.id)) {
+          result.add(goal.id);
+          queue.push(goal.id);
+        }
+      }
+    }
+    return result;
   }
 
   function mapProject(project, date, computed = true) {
@@ -1560,8 +1670,211 @@ export function createLocalApi({
         task.updatedAt = touchedAt;
       }
     }
+    for (const goal of state.goals) {
+      if (goal.projectId === id) {
+        goal.projectId = null;
+        goal.updatedAt = touchedAt;
+      }
+    }
     persist();
     return { ok: true };
+  }
+
+  /* ---------- goals（可任意层级拆解的目标） ---------- */
+
+  function listGoals(q) {
+    let rows = state.goals.slice();
+    if (q.projectId !== undefined && q.projectId !== '') {
+      if (q.projectId === 'none') rows = rows.filter((g) => g.projectId == null);
+      else {
+        const pid = parseId(q.projectId);
+        rows = rows.filter((g) => g.projectId === pid);
+      }
+    }
+    const byParent = new Map();
+    for (const goal of rows) {
+      const key = goal.parentId == null ? null : String(goal.parentId);
+      const list = byParent.get(key) || [];
+      list.push(goal);
+      byParent.set(key, list);
+    }
+    for (const list of byParent.values()) list.sort(goalComparator);
+    const ordered = [];
+    const visited = new Set();
+    const walk = (parentKey) => {
+      for (const goal of byParent.get(parentKey) || []) {
+        if (visited.has(goal.id)) continue;
+        visited.add(goal.id);
+        ordered.push(goal);
+        walk(String(goal.id));
+      }
+    };
+    walk(null);
+    // 兜底：父目标不在筛选结果或出现异常的孤立节点也要能显示。
+    for (const goal of rows) {
+      if (!visited.has(goal.id)) ordered.push(goal);
+    }
+    return { goals: ordered.map(mapGoal) };
+  }
+
+  function getGoal(idParam, q) {
+    const id = parseId(idParam);
+    const goal = state.goals.find((g) => g.id === id);
+    if (!goal) throw httpError(404, '目标不存在');
+    const ancestors = [];
+    const seen = new Set([goal.id]);
+    let cursor = goal;
+    while (cursor.parentId != null) {
+      const parent = state.goals.find((g) => g.id === cursor.parentId);
+      if (!parent || seen.has(parent.id)) break;
+      seen.add(parent.id);
+      ancestors.unshift({ id: parent.id, title: parent.title });
+      cursor = parent;
+    }
+    const children = state.goals
+      .filter((g) => g.parentId === id)
+      .sort(goalComparator)
+      .map(mapGoal);
+    const memoRows = state.memos
+      .filter((m) => m.goalId === id)
+      .sort(memoComparator)
+      .map(mapMemo);
+    return {
+      goal: mapGoal(goal),
+      ancestors,
+      children,
+      memos: memoRows,
+    };
+  }
+
+  function resolveGoalParentId(rawParent) {
+    if (rawParent === null || rawParent === '' || rawParent === undefined) return null;
+    const parentId = parseId(rawParent);
+    const parent = state.goals.find((g) => g.id === parentId);
+    if (!parent) throw httpError(400, '父目标不存在');
+    return parent;
+  }
+
+  function createGoal(body) {
+    const title = asText(body.title, { max: 300 }).trim();
+    if (!title) throw httpError(400, '目标标题不能为空');
+    const parent = resolveGoalParentId(body.parentId);
+    let projectId = parent ? parent.projectId : null;
+    if (!parent && body.projectId !== undefined && body.projectId !== null && body.projectId !== '') {
+      projectId = parseId(body.projectId);
+      if (!state.projects.some((p) => p.id === projectId)) throw httpError(400, '所选项目不存在');
+    }
+    const notes = asText(body.notes, { max: 20000 });
+    const createdAt = nowIso();
+    const goal = {
+      id: nextId(state.goals, 'goals'),
+      projectId,
+      parentId: parent ? parent.id : null,
+      title,
+      notes,
+      status: 'open',
+      completedAt: null,
+      createdAt,
+      updatedAt: createdAt,
+    };
+    state.goals.push(goal);
+    clearDeleted('goals', goal.id);
+    persist();
+    return { goal: mapGoal(goal) };
+  }
+
+  function patchGoal(idParam, body) {
+    const id = parseId(idParam);
+    const goal = state.goals.find((g) => g.id === id);
+    if (!goal) throw httpError(404, '目标不存在');
+    const updates = {};
+    if (body.title !== undefined) {
+      const title = asText(body.title, { max: 300 }).trim();
+      if (!title) throw httpError(400, '目标标题不能为空');
+      updates.title = title;
+    }
+    if (body.notes !== undefined) updates.notes = asText(body.notes, { max: 20000 });
+    if (body.status !== undefined) {
+      const status = String(body.status);
+      if (!['open', 'done'].includes(status)) throw httpError(400, '无效的目标状态');
+      updates.status = status;
+      updates.completedAt = status === 'done' ? nowIso() : null;
+    }
+    let nextParentId = goal.parentId;
+    if (body.parentId !== undefined) {
+      const parent = resolveGoalParentId(body.parentId);
+      if (parent) {
+        if (parent.id === id) throw httpError(400, '目标不能作为自己的父目标');
+        if (goalDescendantIds(id).has(parent.id)) throw httpError(400, '不能把目标移动到它的子目标下');
+      }
+      nextParentId = parent ? parent.id : null;
+      updates.parentId = nextParentId;
+    }
+    let nextProjectId = goal.projectId;
+    if (body.projectId !== undefined && body.parentId === undefined && nextParentId == null) {
+      if (body.projectId === null || body.projectId === '') {
+        nextProjectId = null;
+      } else {
+        const pid = parseId(body.projectId);
+        if (!state.projects.some((p) => p.id === pid)) throw httpError(400, '所选项目不存在');
+        nextProjectId = pid;
+      }
+      updates.projectId = nextProjectId;
+    }
+    if (nextParentId != null) {
+      const parent = state.goals.find((g) => g.id === nextParentId);
+      const derived = parent ? parent.projectId : null;
+      if (derived !== goal.projectId) {
+        nextProjectId = derived;
+        updates.projectId = derived;
+      }
+    }
+    const touchedAt = nowIso();
+    updates.updatedAt = touchedAt;
+    Object.assign(goal, updates);
+    // 子目标跟随父目标的所属项目，避免同一分支跨项目。
+    if ('projectId' in updates) {
+      for (const descendantId of goalDescendantIds(id)) {
+        if (descendantId === id) continue;
+        const row = state.goals.find((g) => g.id === descendantId);
+        if (row) {
+          row.projectId = nextProjectId;
+          row.updatedAt = touchedAt;
+        }
+      }
+    }
+    persist();
+    return { goal: mapGoal(goal) };
+  }
+
+  function toggleGoal(idParam) {
+    const id = parseId(idParam);
+    const goal = state.goals.find((g) => g.id === id);
+    if (!goal) throw httpError(404, '目标不存在');
+    const status = goal.status === 'done' ? 'open' : 'done';
+    goal.status = status;
+    goal.completedAt = status === 'done' ? nowIso() : null;
+    goal.updatedAt = nowIso();
+    persist();
+    return { goal: mapGoal(goal) };
+  }
+
+  function deleteGoal(idParam) {
+    const id = parseId(idParam);
+    const goal = state.goals.find((g) => g.id === id);
+    if (!goal) throw httpError(404, '目标不存在');
+    const ids = goalDescendantIds(id);
+    for (const goalId of ids) markDeleted('goals', goalId);
+    state.goals = state.goals.filter((g) => !ids.has(g.id));
+    const touchedAt = minuteIso(nowIso());
+    for (const memo of state.memos) {
+      if (memo.goalId != null && ids.has(memo.goalId)) {
+        memo.goalId = null;
+        memo.updatedAt = touchedAt;
+      }
+    }
+    persist();
+    return { ok: true, deleted: ids.size };
   }
 
   /* ---------- tasks ---------- */
@@ -1911,9 +2224,11 @@ export function createLocalApi({
     else archivedFilter = false;
     const tag = asText(q.tag, { max: 32 }).trim();
     const search = asText(q.search, { max: 100 }).trim();
+    const goalFilter = q.goalId !== undefined && q.goalId !== '' ? parseId(q.goalId) : null;
     let rows = state.memos.filter((m) => {
       if (archivedFilter !== null && m.archived !== archivedFilter) return false;
       if (tag && !m.tags.includes(tag)) return false;
+      if (goalFilter != null && memoGoalId(m) !== goalFilter) return false;
       if (search && !String(m.content).toLowerCase().includes(search.toLowerCase())) return false;
       return true;
     });
@@ -1948,6 +2263,8 @@ export function createLocalApi({
       if (!taskEmpty && !dateEmpty) checkin = validateMemoCheckin(body);
       else if (taskEmpty !== dateEmpty) throw httpError(400, '关联打卡信息不完整');
     }
+    const goalEmpty = body.goalId === null || body.goalId === undefined || body.goalId === '';
+    const goalId = goalEmpty ? null : validateMemoGoalId(body.goalId);
     const now = minuteIso(nowIso());
     const memo = {
       id: nextId(state.memos, 'memos'),
@@ -1958,6 +2275,7 @@ export function createLocalApi({
       attachments,
       checkinTaskId: checkin.checkinTaskId,
       checkinDate: checkin.checkinDate,
+      goalId,
       createdAt: now,
       updatedAt: now,
     };
@@ -1992,6 +2310,11 @@ export function createLocalApi({
         checkin = validateMemoCheckin(body);
       }
     }
+    let goalId = memoGoalId(memo);
+    if (body.goalId !== undefined) {
+      const goalEmpty = body.goalId === null || body.goalId === '';
+      goalId = goalEmpty ? null : validateMemoGoalId(body.goalId);
+    }
     memo.content = content;
     memo.tags = tags;
     memo.attachments = attachments;
@@ -1999,6 +2322,7 @@ export function createLocalApi({
     memo.archived = archived;
     memo.checkinTaskId = checkin.checkinTaskId;
     memo.checkinDate = checkin.checkinDate;
+    memo.goalId = goalId;
     memo.seed = false;
     memo.updatedAt = minuteIso(nowIso());
     persist();
@@ -2267,6 +2591,7 @@ export function createLocalApi({
     }
     const nowStr = nowIso();
     const projectIds = new Set();
+    const goalIds = new Set();
     const taskIds = new Set();
     const dailyRanges = new Map();
     let importedSettings = null;
@@ -2277,6 +2602,7 @@ export function createLocalApi({
     state.checkins = [];
     state.subtasks = [];
     state.tasks = [];
+    state.goals = [];
     state.memos = [];
     state.projects = [];
     clearNotifications();
@@ -2294,6 +2620,36 @@ export function createLocalApi({
         color: /^#[0-9a-fA-F]{6}$/.test(String(item?.color || '')) ? item.color : '#ef5b4c',
         createdAt: isoOrNull(item?.createdAt) || nowStr,
       });
+    }
+
+    for (const item of arrayOf(payload, 'goals')) {
+      const title = asText(item?.title, { max: 300 }).trim();
+      if (!title) continue;
+      const id = asInt(item?.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      if (!id || goalIds.has(id)) continue;
+      goalIds.add(id);
+      const projectId = asInt(item?.projectId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      const status = item?.status === 'done' ? 'done' : 'open';
+      const createdAt = isoOrNull(item?.createdAt) || nowStr;
+      const updatedAt = isoOrNull(item?.updatedAt) || createdAt;
+      state.goals.push({
+        id,
+        projectId: projectIds.has(projectId) ? projectId : null,
+        parentId: null,
+        title,
+        notes: asText(item?.notes, { max: 20000 }),
+        status,
+        completedAt: status === 'done' ? isoOrNull(item?.completedAt) || updatedAt : null,
+        createdAt,
+        updatedAt,
+      });
+    }
+    for (const item of arrayOf(payload, 'goals')) {
+      const id = asInt(item?.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      const parentId = asInt(item?.parentId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      if (!id || !parentId || parentId === id || !goalIds.has(parentId)) continue;
+      const goal = state.goals.find((row) => row.id === id);
+      if (goal) goal.parentId = parentId;
     }
 
     for (const item of arrayOf(payload, 'tasks')) {
@@ -2397,6 +2753,7 @@ export function createLocalApi({
           link.checkinDate &&
           (!range.startDate || link.checkinDate >= range.startDate) &&
           (!range.dueDate || link.checkinDate <= range.dueDate);
+        const rawGoalId = asInt(item?.goalId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
         state.memos.push({
           id: allocAuto(used, item?.id),
           content,
@@ -2406,6 +2763,7 @@ export function createLocalApi({
           archived: Boolean(item?.archived),
           checkinTaskId: linked ? link.checkinTaskId : null,
           checkinDate: linked ? link.checkinDate : null,
+          goalId: goalIds.has(rawGoalId) ? rawGoalId : null,
           createdAt: minuteIso(item?.createdAt) || minuteIso(nowStr),
           updatedAt: minuteIso(item?.updatedAt) || minuteIso(item?.createdAt) || minuteIso(nowStr),
         });
@@ -2439,6 +2797,7 @@ export function createLocalApi({
       ok: true,
       counts: {
         projects: state.projects.length,
+        goals: state.goals.length,
         tasks: state.tasks.length,
         memos: state.memos.length,
         sessions: state.sessions.length,
@@ -2486,6 +2845,7 @@ export function createLocalApi({
     }
     const nowStr = nowIso();
     const projectIds = new Set(state.projects.map((item) => item.id));
+    const goalIds = new Set(state.goals.map((item) => item.id));
     const taskIds = new Set(state.tasks.map((item) => item.id));
     const checkinIds = new Set(state.checkins.map((item) => item.id));
     const subtaskIds = new Set(state.subtasks.map((item) => item.id));
@@ -2493,6 +2853,7 @@ export function createLocalApi({
     const memoIds = new Set(state.memos.map((item) => item.id));
     const sessionIds = new Set(state.sessions.map((item) => item.id));
     const projectMap = new Map();
+    const goalMap = new Map();
     const taskMap = new Map();
     let added = 0;
     let updated = 0;
@@ -2521,6 +2882,83 @@ export function createLocalApi({
       });
       projectMap.set(incomingId, id);
       added += 1;
+    }
+
+    for (const item of arrayOf(source, 'goals')) {
+      const incomingId = asInt(item?.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      const title = asText(item?.title, { max: 300 }).trim();
+      if (!incomingId || !title) continue;
+      const createdAt = isoOrNull(item?.createdAt) || nowStr;
+      const updatedAt = isoOrNull(item?.updatedAt) || createdAt;
+      const rawProjectId = asInt(item?.projectId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      const projectId = projectMap.has(rawProjectId)
+        ? projectMap.get(rawProjectId)
+        : state.projects.some((row) => row.id === rawProjectId)
+          ? rawProjectId
+          : null;
+      const status = item?.status === 'done' ? 'done' : 'open';
+      const fields = {
+        projectId,
+        parentId: null,
+        title,
+        notes: asText(item?.notes, { max: 20000 }),
+        status,
+        completedAt: status === 'done' ? isoOrNull(item?.completedAt) || updatedAt : null,
+        createdAt,
+        updatedAt,
+      };
+      const existing = state.goals.find((row) => row.id === incomingId);
+      if (existing && existing.createdAt === createdAt) {
+        if (updatedAt > existing.updatedAt) {
+          Object.assign(existing, fields);
+          updated += 1;
+        }
+        goalMap.set(incomingId, existing.id);
+        continue;
+      }
+      const same = state.goals.find((row) => row.createdAt === createdAt && row.title === title);
+      if (same) {
+        if (updatedAt > same.updatedAt) {
+          Object.assign(same, fields);
+          updated += 1;
+        }
+        goalMap.set(incomingId, same.id);
+        continue;
+      }
+      const id = allocateId(goalIds, incomingId);
+      state.goals.push({ id, ...fields });
+      goalMap.set(incomingId, id);
+      added += 1;
+    }
+    for (const item of arrayOf(source, 'goals')) {
+      const incomingId = asInt(item?.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      const incomingParentId = asInt(item?.parentId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      if (!incomingId || !incomingParentId) continue;
+      const id = goalMap.get(incomingId);
+      const parentId = goalMap.get(incomingParentId);
+      if (!id || !parentId || id === parentId) continue;
+      const goal = state.goals.find((row) => row.id === id);
+      const parent = state.goals.find((row) => row.id === parentId);
+      if (!goal || !parent) continue;
+      // 避免恢复的数据形成环。
+      let cursor = parent;
+      let cyclic = false;
+      const seen = new Set([goal.id]);
+      while (cursor) {
+        if (seen.has(cursor.id)) {
+          cyclic = true;
+          break;
+        }
+        seen.add(cursor.id);
+        cursor = cursor.parentId != null ? state.goals.find((row) => row.id === cursor.parentId) : null;
+      }
+      if (cyclic) continue;
+      goal.parentId = parentId;
+      if (parent.projectId !== goal.projectId) {
+        goal.projectId = parent.projectId;
+        goal.updatedAt = nowStr;
+      }
+      updated += 1;
     }
 
     for (const item of arrayOf(source, 'tasks')) {
@@ -2649,6 +3087,10 @@ export function createLocalApi({
         linkedTask.taskType === 'daily' &&
         link.checkinDate &&
         isDateInTaskRange(linkedTask, link.checkinDate);
+      const rawGoalId = asInt(item?.goalId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      const goalId = rawGoalId
+        ? goalMap.get(rawGoalId) || (state.goals.some((row) => row.id === rawGoalId) ? rawGoalId : null)
+        : null;
       const fields = {
         content,
         tags,
@@ -2657,6 +3099,7 @@ export function createLocalApi({
         archived: Boolean(item?.archived),
         checkinTaskId: linked ? linkedTaskId : null,
         checkinDate: linked ? link.checkinDate : null,
+        goalId,
         createdAt,
         updatedAt,
       };
@@ -2768,6 +3211,7 @@ export function createLocalApi({
     state.checkins = [];
     state.subtasks = [];
     state.tasks = [];
+    state.goals = [];
     state.memos = [];
     state.projects = [];
     // 「清空数据」只恢复本机初始状态，不删除网盘内容，也不向其他设备传播删除。
@@ -2822,7 +3266,22 @@ export function createLocalApi({
       const link = memoCheckinFields(copy);
       memo.checkinTaskId = link.checkinTaskId;
       memo.checkinDate = link.checkinDate;
+      memo.goalId = memoGoalId(copy);
       return memo;
+    }
+    if (key === 'goals') {
+      const title = asText(copy.title, { max: 300 }).trim();
+      if (!title) return null;
+      copy.title = title;
+      copy.notes = asText(copy.notes, { max: 20000 });
+      copy.status = copy.status === 'done' ? 'done' : 'open';
+      copy.projectId = asInt(copy.projectId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 }) || null;
+      copy.parentId = asInt(copy.parentId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 }) || null;
+      if (copy.parentId === copy.id) copy.parentId = null;
+      copy.completedAt = copy.status === 'done' ? isoOrNull(copy.completedAt) || isoOrNull(copy.updatedAt) || nowIso() : null;
+      copy.createdAt = isoOrNull(copy.createdAt) || nowIso();
+      copy.updatedAt = isoOrNull(copy.updatedAt) || copy.createdAt;
+      return copy;
     }
     if (key === 'projects') {
       const name = asText(copy.name, { max: 60 }).trim();
@@ -2917,6 +3376,7 @@ export function createLocalApi({
       next[key] = rows.map((row) => normalizedSyncRecord(key, row)).filter(Boolean);
     }
     state.projects = next.projects;
+    state.goals = next.goals;
     state.tasks = next.tasks;
     state.checkins = next.checkins;
     state.subtasks = next.subtasks;
@@ -2957,11 +3417,54 @@ export function createLocalApi({
   function cleanupSyncRelations(markOrphans = true) {
     const projectIds = new Set(state.projects.map((row) => row.id));
     const taskIds = new Set(state.tasks.map((row) => row.id));
+    const goalIds = new Set(state.goals.map((row) => row.id));
     const touchedAt = nowIso();
     for (const task of state.tasks) {
       if (task.projectId != null && !projectIds.has(task.projectId)) {
         task.projectId = null;
         task.updatedAt = touchedAt;
+      }
+    }
+    // 目标树：修复孤立的父目标、断开成环的父子关系，并让子目标跟随父目标项目。
+    let changed = true;
+    let guard = 0;
+    const maxGuard = state.goals.length + 2;
+    while (changed && guard < maxGuard) {
+      changed = false;
+      guard += 1;
+      for (const goal of state.goals) {
+        if (goal.projectId != null && !projectIds.has(goal.projectId)) {
+          goal.projectId = null;
+          goal.updatedAt = touchedAt;
+          changed = true;
+        }
+        if (goal.parentId != null && (!goalIds.has(goal.parentId) || goal.parentId === goal.id)) {
+          goal.parentId = null;
+          goal.updatedAt = touchedAt;
+          changed = true;
+        }
+        const parent = goal.parentId != null ? state.goals.find((row) => row.id === goal.parentId) : null;
+        if (parent && parent.projectId !== goal.projectId) {
+          goal.projectId = parent.projectId;
+          goal.updatedAt = touchedAt;
+          changed = true;
+        }
+      }
+    }
+    // 仍然成环的分支：从环中任选一个节点断开父链接。
+    for (const goal of state.goals) {
+      const seen = new Set([goal.id]);
+      let cursor = goal;
+      while (cursor && cursor.parentId != null) {
+        const parent = state.goals.find((row) => row.id === cursor.parentId);
+        if (!parent) break;
+        if (seen.has(parent.id)) {
+          cursor.parentId = null;
+          cursor.updatedAt = touchedAt;
+          break;
+        }
+        seen.add(parent.id);
+        cursor = parent;
       }
     }
     for (const session of state.sessions) {
@@ -2974,6 +3477,10 @@ export function createLocalApi({
       if (memo.checkinTaskId != null && !taskIds.has(memo.checkinTaskId)) {
         memo.checkinTaskId = null;
         memo.checkinDate = null;
+        memo.updatedAt = touchedAt;
+      }
+      if (memo.goalId != null && !goalIds.has(memo.goalId)) {
+        memo.goalId = null;
         memo.updatedAt = touchedAt;
       }
     }
@@ -3252,6 +3759,16 @@ export function createLocalApi({
       if (r.length === 1 && m === 'POST') return ok(createProject(b), 201);
       if (r.length === 2 && m === 'PATCH') return ok(patchProject(s2, q, b));
       if (r.length === 2 && m === 'DELETE') return ok(deleteProject(s2));
+      return notFound();
+    }
+
+    if (a === 'goals') {
+      if (r.length === 1 && m === 'GET') return ok(listGoals(q));
+      if (r.length === 1 && m === 'POST') return ok(createGoal(b), 201);
+      if (r.length === 2 && m === 'GET') return ok(getGoal(s2, q));
+      if (r.length === 2 && m === 'PATCH') return ok(patchGoal(s2, b));
+      if (r.length === 2 && m === 'DELETE') return ok(deleteGoal(s2));
+      if (r.length === 3 && s3 === 'toggle' && m === 'POST') return ok(toggleGoal(s2));
       return notFound();
     }
 

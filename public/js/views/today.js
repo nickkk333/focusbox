@@ -236,6 +236,11 @@ export async function render(container) {
                     : ''
                 }
                 ${
+                  memo.goalId
+                    ? `<span class="recent-memo-goal">${icon('target', 12)}<span class="memo-goal-title">${esc(memo.goalTitle || '关联目标')}</span></span>`
+                    : ''
+                }
+                ${
                   memo.tags.length
                     ? `<div class="tag-row">${memo.tags
                         .slice(0, 3)
