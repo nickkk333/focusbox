@@ -37,14 +37,10 @@ function miniTaskHtml(task) {
   const daily = isDailyTask(task);
   const checkedToday = daily && Boolean(task.checkedToday);
   const done = !daily && task.status === 'done';
-  const checked = checkedToday || done;
   const due = dateBadge(task);
   const priority = priorityMeta(task.priority);
   return `
     <div class="mini-task ${done ? 'done' : ''} ${checkedToday ? 'checked-today' : ''}" data-task-id="${task.id}">
-      <button type="button" class="check ${checked ? 'checked' : ''}" data-action="toggle" aria-label="${daily ? '切换今日打卡' : '切换完成状态'}" aria-checked="${checked}">
-        ${icon('check', 13)}
-      </button>
       <button type="button" class="mini-task-main" data-action="open-task">
         <span class="mini-task-title">
           ${daily ? `<span class="task-type-badge">${icon('repeat', 10)}每日</span>` : ''}
@@ -301,23 +297,11 @@ export async function render(container) {
     if (!row) return;
     const taskId = Number(row.dataset.taskId);
     const action = event.target.closest('[data-action]')?.dataset.action;
-    if (action === 'toggle') {
-      try {
-        const task = tasks.find((item) => item.id === taskId);
-        await api.post(
-          `/api/tasks/${taskId}/toggle`,
-          task && isDailyTask(task) ? { date } : {}
-        );
-        bus.emit('badges-refresh');
-        refresh();
-      } catch (error) {
-        toast(error.message, 'error');
-      }
-    } else if (action === 'focus') {
+    if (action === 'focus') {
       const task = tasks.find((item) => item.id === taskId);
       setTask(taskId, task?.title || null);
       location.hash = '#/pomodoro';
-    } else if (action === 'open-task') {
+    } else {
       location.hash = `#/goals?goal=${taskId}`;
     }
   });
