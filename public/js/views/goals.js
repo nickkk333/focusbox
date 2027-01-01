@@ -619,8 +619,7 @@ function openProjectModal(refreshData) {
     size: 'modal-md',
     body: `
       <form id="new-project-form" class="new-project-form">
-        <div class="project-add-title">添加项目</div>
-        <input class="input" name="name" maxlength="60" placeholder="输入新项目名称" />
+        <input class="input" name="name" maxlength="60" placeholder="新项目名称" />
         <div class="color-swatches" id="color-swatches">
           ${palette
             .map(
@@ -629,7 +628,7 @@ function openProjectModal(refreshData) {
             )
             .join('')}
         </div>
-        <button type="submit" class="btn btn-primary">${icon('plus', 16)}添加项目</button>
+        <button type="submit" class="btn btn-primary">${icon('plus', 16)}添加</button>
       </form>
       <div class="project-manage-list" id="project-manage-list"></div>
     `,
@@ -1593,7 +1592,7 @@ export async function render(container) {
     <div class="toolbar">
       <div class="project-tabs" id="goal-tabs"></div>
       <div class="toolbar-actions">
-        <button type="button" class="btn btn-ghost" data-action="manage-projects">${icon('plus', 17)}添加项目</button>
+        <button type="button" class="btn btn-ghost" data-action="manage-projects">${icon('folder', 17)}项目</button>
         <button type="button" class="btn btn-primary" data-action="new-goal">${icon('plus', 17)}新建目标</button>
       </div>
     </div>
@@ -1663,7 +1662,7 @@ export async function render(container) {
       );
     }
     chips.push(
-      `<button type="button" class="chip chip-add" data-action="manage-projects">${icon('plus', 14)}添加项目</button>`
+      `<button type="button" class="chip chip-add" data-action="manage-projects">${icon('plus', 14)}项目</button>`
     );
     projectTabs.innerHTML = chips.join('');
   }

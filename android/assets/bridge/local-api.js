@@ -11,7 +11,7 @@
 const STORAGE_KEY = 'focusbox.local.v2';
 const NOTIFICATIONS_KEY = 'focusbox.local.notifications.v2';
 // 与 package.json / MainActivity 的发布版本一致；离线 APK 没有运行时配置文件，故内置常量。
-const VERSION = '1.9.7';
+const VERSION = '1.9.8';
 const PALETTE = ['#ef5b4c', '#f59e0b', '#2f9e79', '#4c7bf4', '#8b5cf6', '#ec4899', '#14b8a6', '#64748b'];
 const MODES = ['focus', 'short', 'long'];
 const TASK_TYPES = ['single', 'daily'];
@@ -595,7 +595,7 @@ export function createLocalApi({
     }
   }
 
-  // 1.9.7 起「目标」与「任务」合并为同一套数据：tasks 集合承载一级/二级目标。
+  // 1.9.8 起「目标」与「任务」合并为同一套数据：tasks 集合承载一级/二级目标。
   // 旧版 goals（任意层级目标）与 subtasks（任务子项）会按确定性规则迁移成 tasks，
   // 保证多台设备各自迁移后得到相同的 ID，不会在同步时产生重复记录。
   function migratedTaskId(rawId, offset = 500000000) {
