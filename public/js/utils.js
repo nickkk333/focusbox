@@ -135,7 +135,7 @@ export function dueLabel(dateString) {
   return { text: formatDateShort(dateString), tone: 'normal' };
 }
 
-// 「某天落在任务的开始日期～截止日期区间内」的统一判定。
+// 「某天落在目标的开始日期～截止日期区间内」的统一判定。
 // 未设置开始日期视为不受下界限制，未设置截止日期视为不受上界限制。
 export function isTaskOnDate(task, date = todayStr()) {
   const started = !task.startDate || task.startDate <= date;
@@ -147,7 +147,7 @@ export function isDailyTask(task) {
   return task?.taskType === 'daily';
 }
 
-// 单次任务完成后结束；每日打卡任务在时间段内每天都处于进行中。
+// 单次目标完成后结束；每日打卡目标在时间段内每天都处于进行中。
 export function isTaskOpen(task, date = todayStr()) {
   if (isDailyTask(task)) return isTaskOnDate(task, date);
   return task?.status === 'open';
@@ -216,7 +216,7 @@ export function throttle(fn, wait = 200) {
 }
 
 export function pluralTasks(count) {
-  return `${count} 个任务`;
+  return `${count} 个目标`;
 }
 
 export function priorityMeta(priority) {

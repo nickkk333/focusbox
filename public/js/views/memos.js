@@ -158,7 +158,7 @@ function memoCheckinBadgeHtml(memo, { editLink = false } = {}) {
   if (!memo.checkinTaskId || !memo.checkinDate) return '';
   const title = memo.checkinTaskTitle || '每日打卡';
   return `
-    <a class="memo-checkin-link" href="#/tasks?task=${memo.checkinTaskId}&checkinDate=${esc(memo.checkinDate)}"${editLink ? ' data-edit-checkin-link' : ''} title="查看关联的每日打卡">
+    <a class="memo-checkin-link" href="#/goals?goal=${memo.checkinTaskId}&checkinDate=${esc(memo.checkinDate)}"${editLink ? ' data-edit-checkin-link' : ''} title="查看关联的每日打卡">
       ${icon('repeat', 12)}
       <span class="memo-checkin-title">${esc(title)}</span>
       <span class="memo-checkin-date">${esc(formatDateCN(memo.checkinDate, { weekday: false }))}</span>
@@ -181,7 +181,7 @@ function memoGoalBadgeHtml(memo) {
 function goalOptions(selected) {
   const options = cache.goals.map((goal) => {
     const depth = Math.max(0, Number(goal.depth) || 0);
-    const label = `${'　'.repeat(depth)}${depth ? '└ ' : ''}${goal.title}`;
+    const label = `${'　'.repeat(depth)}${depth ? '└ ' : ''}${depth ? '[二级] ' : '[一级] '}${goal.title}`;
     return `<option value="${goal.id}" title="${esc(goal.pathTitle || goal.title)}" ${String(selected) === String(goal.id) ? 'selected' : ''}>${esc(label)}</option>`;
   });
   return `<option value="">不关联目标</option>${options.join('')}`;
@@ -1752,7 +1752,7 @@ export async function render(container) {
         const checkinLink = root.querySelector('[data-edit-checkin-link]');
         checkinLink?.addEventListener('click', (event) => {
           event.preventDefault();
-          const href = checkinLink.getAttribute('href') || '#/tasks';
+          const href = checkinLink.getAttribute('href') || '#/goals';
           close();
           location.hash = href;
         });

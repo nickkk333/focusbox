@@ -2,7 +2,6 @@ import { loadingState, errorState } from './components.js';
 import { bus } from './bus.js';
 import * as todayView from './views/today.js';
 import * as goalsView from './views/goals.js';
-import * as tasksView from './views/tasks.js';
 import * as pomodoroView from './views/pomodoro.js';
 import * as memosView from './views/memos.js';
 import * as statsView from './views/stats.js';
@@ -14,14 +13,9 @@ const ROUTES = {
     subtitle: '把今天过好，就是最好的计划',
     view: todayView,
   },
-  tasks: {
-    title: '任务',
-    subtitle: '拆解目标，一件一件完成',
-    view: tasksView,
-  },
   goals: {
     title: '目标',
-    subtitle: '把大目标拆成小目标，每一步都有记录',
+    subtitle: '一级目标拆成二级目标，每一步都有记录',
     view: goalsView,
   },
   pomodoro: {
@@ -59,7 +53,19 @@ function parseRoute() {
   return ROUTES[raw] ? raw : 'today';
 }
 
+function normalizeLegacyHash() {
+  const hash = location.hash || '';
+  if (!/^#\/tasks(?:[/?]|$)/.test(hash)) return;
+  const queryString = hash.includes('?') ? hash.slice(hash.indexOf('?') + 1) : '';
+  const params = new URLSearchParams(queryString);
+  if (params.has('task') && !params.has('goal')) params.set('goal', params.get('task'));
+  params.delete('task');
+  const nextQuery = params.toString();
+  history.replaceState(null, '', `#/goals${nextQuery ? `?${nextQuery}` : ''}`);
+}
+
 async function handleRoute() {
+  normalizeLegacyHash();
   const name = parseRoute();
   active = name;
   const meta = ROUTES[name];

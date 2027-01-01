@@ -1,8 +1,8 @@
 # 专注盒子 FocusBox
 
-一个把 **随记**、**番茄钟** 与 **任务清单** 放在一起的 Android 离线效率工具，参考了 [Pomotroid](https://github.com/Splode/pomotroid)、[Memos](https://github.com/usememos/memos) 与 [Super Productivity](https://github.com/super-productivity/super-productivity) 的核心体验。
+一个把 **随记**、**番茄钟** 与 **目标清单** 放在一起的 Android 离线效率工具，参考了 [Pomotroid](https://github.com/Splode/pomotroid)、[Memos](https://github.com/usememos/memos) 与 [Super Productivity](https://github.com/super-productivity/super-productivity) 的核心体验。
 
-Android 应用完全离线，不需要服务器、不需要登录，也不会默认上传数据。任务、随记、番茄钟、统计、提醒与设置都保存在本机；需要异地保存时，可以在设置里手动通过 WebDAV 按月份备份到网盘或 NAS。仓库另外附带一个可选的桌面版：在电脑上运行本地 Node 服务，用浏览器打开同一套界面，并通过同一个 WebDAV 目录与手机增量同步。
+Android 应用完全离线，不需要服务器、不需要登录，也不会默认上传数据。目标、随记、番茄钟、统计、提醒与设置都保存在本机；需要异地保存时，可以在设置里手动通过 WebDAV 按月份备份到网盘或 NAS。仓库另外附带一个可选的桌面版：在电脑上运行本地 Node 服务，用浏览器打开同一套界面，并通过同一个 WebDAV 目录与手机增量同步。
 
 ![专注盒子界面预览](docs/screenshot.png)
 
@@ -13,13 +13,13 @@ Android 应用完全离线，不需要服务器、不需要登录，也不会默
 Android 安装包：
 
 ```text
-release/focusbox-android-1.9.5.apk
+release/focusbox-android-1.9.6.apk
 ```
 
 Windows 桌面安装包：
 
 ```text
-release/focusbox-desktop-setup-1.9.5.exe
+release/focusbox-desktop-setup-1.9.6.exe
 ```
 
 把 APK 传到手机安装，允许「安装未知来源应用」即可。应用最低支持 Android 7.0（API 24）。
@@ -31,27 +31,26 @@ release/focusbox-desktop-setup-1.9.5.exe
 ## 功能特点
 
 ### 今日工作台
-- 今日专注时长、完成番茄数、完成任务数、连续专注天数与逾期任务概览
-- 当前日期落在「开始日期～截止日期」区间内的任务会显示在今日，可快速勾选完成或直接开始专注
-- 快速添加今日任务
+- 今日专注时长、完成番茄数、完成目标数、连续专注天数与逾期目标概览
+- 当前日期落在「开始日期～截止日期」区间内的一级目标会显示在今日，可快速勾选完成或直接开始专注
+- 快速添加今日目标
 - 随手写随记，支持置顶、标签与图片、视频、录音、任意文件附件
 - 最近随记预览与置顶标记
 
-### 目标拆解
-- 每个项目下可以创建多个大目标，再逐层拆解出任意层级的小目标
-- 目标树支持展开 / 收起与缩进层级，父目标自动汇总下级完成进度
-- 目标可标记完成、编辑说明、删除（会一并删除下级目标，关联随记保留并解除关联）
-- 每个目标的详情里可以直接查看和发布随记，小目标也能独立记录进展
-- 随记可关联任意层级目标，在随记卡片和首页最近随记中可点击跳回目标
-
-### 任务清单
-- 支持「单次任务」与「每日打卡任务」：单次任务完成后结束，每日打卡任务在开始～结束日期之间每天出现
-- 每日打卡任务可在详情日历中查看每天的打卡情况，并随时补看已打卡 / 未打卡日期
+### 目标
+- 目标与任务已合并为一套：每个项目下可以创建多个一级目标，每个一级目标最多再拆出一级二级目标（最多两层）
+- 列表页只显示一级目标，可展开 / 收起二级目标，并用「一级」「二级」标签区分层级；父目标自动汇总二级目标完成进度
+- 支持「单次目标」与「每日打卡目标」（每日打卡只能用于一级目标）：单次目标完成后结束，每日打卡目标在开始～结束日期之间每天出现
+- 每日打卡目标可在详情日历中查看每天的打卡情况，并随时补看已打卡 / 未打卡日期
 - 项目分类（内置「工作 / 生活 / 学习」，可自行增删改）
-- 优先级、开始日期、截止日期、预计时长、备注与子任务
+- 优先级、开始日期、截止日期、预计时长与说明
+- 列表页不显示完成圆圈，点进详情后可用小圆圈标记完成
+- 目标详情里可以直接查看和发布随记，二级目标也能独立记录进展
 - 手动记录投入时间，自动汇总番茄专注时长
-- 按状态、项目、优先级筛选，支持关键词搜索
-- 任务详情自动保存；完成任务或每日打卡仅更新任务状态与统计，不自动写入随记
+- 按状态、项目、优先级筛选，支持关键词搜索（同时匹配二级目标）
+- 目标详情自动保存；完成目标或每日打卡仅更新目标状态与统计，不自动写入随记
+- 删除一级目标会一并删除其二级目标，关联随记保留并解除关联
+- 旧版本的任务、子任务与目标数据会在升级后自动迁移：旧任务作为一级目标，旧子任务与旧目标迁移为二级目标
 
 ### 番茄钟
 - 专注 / 短休息 / 长休息三种模式
@@ -64,7 +63,7 @@ release/focusbox-desktop-setup-1.9.5.exe
 
 ### 消息提醒
 - 应用内消息中心：右上角铃铛显示未读数，支持全部已读与单条删除
-- 任务截止提醒、每日打卡提醒、每日待办汇总、每日随记提醒与番茄结束提醒
+- 目标截止提醒、每日打卡提醒、每日待办汇总、每日随记提醒与番茄结束提醒
 - 提醒时间与时区均可在「设置 → 消息提醒」中调整
 - 提醒通过 Android 系统通知送达，由 `AlarmManager` 在后台定时触发；应用退到后台或关闭后仍会按设定时间弹出
 - 首次启动会请求通知权限；Android 13+ 需允许「通知」，部分系统还需要允许自启动才能稳定收到提醒
@@ -75,7 +74,7 @@ release/focusbox-desktop-setup-1.9.5.exe
 - 编辑器内置 Markdown 快捷工具栏：粗体、斜体、标题、列表、待办、引用、代码与链接，手机上不用记语法也能排版
 - `#标签` 自动提取与聚合
 - 搜索、按标签筛选、置顶、归档、编辑与删除
-- 发布或编辑随记时可以关联任意层级的目标，目标详情页也会汇总该目标的随记
+- 发布或编辑随记时可以关联一级或二级目标，随记卡片与首页最近随记可点击跳回目标
 - 支持上传图片、视频、录音和任意类型文件，也可直接调用相机拍照、录像或使用手机麦克风实时录音
 - 上传的附件一律保存原始文件，不压缩、不转码；随记支持多选上传，单条最多 12 个附件
 - 图片按屏幕宽度铺满展示，视频缩略图使用首帧画面；每条随记的附件只占一行，左右滑动查看
@@ -87,7 +86,7 @@ release/focusbox-desktop-setup-1.9.5.exe
 
 ### 统计
 - 最近 7 / 30 / 90 天专注趋势与专注热力图
-- 任务完成概览、项目时间分布
+- 目标完成概览、项目时间分布
 - 日均专注、最佳一天、活跃天数、新增随记等洞察
 
 ### 设置与数据
@@ -100,7 +99,7 @@ release/focusbox-desktop-setup-1.9.5.exe
 
 ## 电脑浏览器与跨设备同步
 
-Windows 桌面版提供安装包 `focusbox-desktop-setup-1.9.5.exe`。安装到当前用户的 C 盘目录后：
+Windows 桌面版提供安装包 `focusbox-desktop-setup-1.9.6.exe`。安装到当前用户的 C 盘目录后：
 
 - 浏览器访问 `http://localhost:8130`；
 - 开机登录 Windows 后自动启动后台服务，不显示控制台窗口；
@@ -155,12 +154,12 @@ node desktop/server.mjs --port 8130 --host 127.0.0.1
 ```
 
 - 每次备份当前月份的全部数据，写入该月文件夹；同一个月再次备份会覆盖该月的 `records.json` 与附件文件。
-- 备份包含项目、目标、任务、子任务、每日打卡、投入时间、全部随记（含归档、标签、目标关联、附件元数据与原始时间戳）、专注记录与设置。
+- 备份包含项目、一级与二级目标、每日打卡、投入时间、全部随记（含归档、标签、目标关联、附件元数据与原始时间戳）、专注记录与设置。
 - 图片、视频、录音与文件作为独立文件上传到 `media/`，保留原始文件名与后缀，网盘里可以直接点开查看；重名附件会追加 `(2)`、`(3)` 区分。
 - 网盘里的旧月份不会被应用删除；需要清理时请自行在网盘侧操作。
 - 恢复按月进行，按「记录 ID + 原始时间戳」合并到手机：不会清空手机上的新数据，也不会产生重复记录；附件会一并恢复到本机。
 - 随记时间精确到分钟，重复备份、删除后恢复或多次恢复都不会产生重复的时间点记录。
-- 「删除本机某月」只删除该月随记和对应附件；任务、项目、专注记录、其他月份和云端备份都不受影响。
+- 「删除本机某月」只删除该月随记和对应附件；目标、项目、专注记录、其他月份和云端备份都不受影响。
 - WebDAV 地址、用户名、密码只保存在这台手机的本机存储中，不会写入云端备份文件。
 
 支持任何标准 WebDAV 服务，例如群晖 / 威联通 / TrueNAS 等 NAS、Nextcloud，或提供 WebDAV 入口的网盘与网关服务。若使用 HTTPS，请确保证书有效；也可以使用局域网内的 `http://` 地址。
@@ -184,7 +183,7 @@ powershell -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
 powershell -ExecutionPolicy Bypass -File scripts\publish-release.ps1
 ```
 
-发布脚本会读取 `AndroidManifest.xml` 中的版本号，创建 `v1.9.5` 形式的 Release，并上传 APK、Windows 桌面安装包及各自的 SHA-256 校验文件；如果存在 `scripts/release-notes-v1.9.5.md`，会自动作为 Release 说明。请务必使用仓库内的 `android/keystore/focusbox.jks` 签名，否则系统会拒绝覆盖安装。
+发布脚本会读取 `AndroidManifest.xml` 中的版本号，创建 `v1.9.6` 形式的 Release，并上传 APK、Windows 桌面安装包及各自的 SHA-256 校验文件；如果存在 `scripts/release-notes-v1.9.6.md`，会自动作为 Release 说明。请务必使用仓库内的 `android/keystore/focusbox.jks` 签名，否则系统会拒绝覆盖安装。
 
 应用内更新只接受 `https://github.com/...` 的 APK 地址，并在安装前用 `PackageManager` 校验包名与版本号；不会自动静默安装，仍由用户在系统安装器中确认。
 
@@ -213,8 +212,8 @@ powershell -ExecutionPolicy Bypass -File android\build.ps1
 输出：
 
 ```text
-release/focusbox-android-1.9.5.apk
-release/focusbox-android-1.9.5.apk.sha256
+release/focusbox-android-1.9.6.apk
+release/focusbox-android-1.9.6.apk.sha256
 ```
 
 ### Windows 桌面安装包
@@ -228,8 +227,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build-desktop.ps1
 输出：
 
 ```text
-release/focusbox-desktop-setup-1.9.5.exe
-release/focusbox-desktop-setup-1.9.5.exe.sha256
+release/focusbox-desktop-setup-1.9.6.exe
+release/focusbox-desktop-setup-1.9.6.exe.sha256
 ```
 
 安装包会把 Node 服务端打包成 `FocusBoxDesktop.exe`，设置为 Windows GUI 子系统，并写入当前用户的启动项。自动更新从 GitHub Releases 读取同版本号的桌面安装包和 SHA-256 文件。

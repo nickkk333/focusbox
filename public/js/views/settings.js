@@ -163,22 +163,22 @@ export async function render(container) {
         <div class="card-head">
           <div>
             <h3>消息提醒</h3>
-            <p>任务到期、每日打卡、每日随记、番茄结束与每日汇总</p>
+            <p>目标到期、每日打卡、每日随记、番茄结束与每日汇总</p>
           </div>
           <span class="settings-icon">${icon('bell', 18)}</span>
         </div>
         <form id="reminder-settings" class="form-stack">
           <div class="switch-list">
             ${switchControl('remindersEnabled', currentSettings.remindersEnabled, '启用每日提醒（Android 系统通知）')}
-            ${switchControl('taskRemindersEnabled', currentSettings.taskRemindersEnabled, '任务截止提醒：汇总今天到期和已逾期的任务')}
-            ${switchControl('dailyCheckinEnabled', currentSettings.dailyCheckinEnabled, '每日打卡提醒：提醒尚未打卡的每日任务')}
+            ${switchControl('taskRemindersEnabled', currentSettings.taskRemindersEnabled, '目标截止提醒：汇总今天到期和已逾期的目标')}
+            ${switchControl('dailyCheckinEnabled', currentSettings.dailyCheckinEnabled, '每日打卡提醒：提醒尚未打卡的每日目标')}
             ${switchControl('dailyDigestEnabled', currentSettings.dailyDigestEnabled, '每日待办汇总：晚间汇总当天进度')}
             ${switchControl('memoReminderEnabled', currentSettings.memoReminderEnabled, '每日随记提醒：当天还没有写随记时提醒')}
             ${switchControl('pomodoroRemindersEnabled', currentSettings.pomodoroRemindersEnabled, '番茄结束提醒：计时结束时推送系统通知')}
           </div>
           <div class="field-grid">
             <label class="field">
-              <span>任务截止提醒时间</span>
+              <span>目标截止提醒时间</span>
               <input class="input" type="time" name="taskReminderTime" value="${esc(currentSettings.taskReminderTime)}" />
             </label>
             <label class="field">
@@ -284,7 +284,7 @@ export async function render(container) {
           <div class="data-action-row">
             <div>
               <strong>备份到网盘</strong>
-              <p>把全部项目、任务、随记、标签、附件与专注记录备份到 ${esc(monthLabel(thisMonth))}。同月再次备份会覆盖该月。</p>
+              <p>把全部项目、目标、随记、标签、附件与专注记录备份到 ${esc(monthLabel(thisMonth))}。同月再次备份会覆盖该月。</p>
             </div>
             <button type="button" class="btn btn-primary" id="cloud-backup">${icon('upload', 16)}备份到网盘</button>
           </div>
@@ -346,7 +346,7 @@ export async function render(container) {
           <div class="data-action-row danger-row">
             <div>
               <strong>恢复初始状态</strong>
-              <p>删除手机上全部任务、随记、附件与专注记录，并恢复默认示例内容。云端备份不受影响。</p>
+              <p>删除手机上全部目标、随记、附件与专注记录，并恢复默认示例内容。云端备份不受影响。</p>
             </div>
             <button type="button" class="btn btn-danger-ghost" data-action="reset">${icon('trash', 16)}清空数据</button>
           </div>
@@ -362,16 +362,16 @@ export async function render(container) {
           <span class="about-logo">${LOGO_SVG}</span>
           <div>
             <h3>专注盒子</h3>
-            <p>版本 v1.9.5 · 简体中文</p>
+            <p>版本 v1.9.6 · 简体中文</p>
           </div>
         </div>
         <p class="about-desc">
-          一个把随记、番茄钟与任务清单放在一起的本地效率工具。从记下想法，到专注完成，再到回顾积累，所有数据都掌握在你自己手里。
+          一个把随记、番茄钟与目标清单放在一起的本地效率工具。从记下想法，到专注完成，再到回顾积累，所有数据都掌握在你自己手里。
         </p>
         <div class="about-tags">
           <span class="tag">随记</span>
           <span class="tag">番茄钟</span>
-          <span class="tag">任务管理</span>
+          <span class="tag">目标管理</span>
           <span class="tag">时间统计</span>
           <span class="tag">本地优先</span>
         </div>
@@ -595,7 +595,7 @@ export async function render(container) {
 
   if (!updaterAvailable()) {
     if (checkUpdateButton) checkUpdateButton.hidden = true;
-    setUpdateStatus('应用内更新仅在 Android 安装包中可用，当前版本为 v1.9.5。');
+    setUpdateStatus('应用内更新仅在 Android 安装包中可用，当前版本为 v1.9.6。');
   } else {
     checkUpdateButton.addEventListener('click', async () => {
       if (pendingUpdate) {
@@ -637,7 +637,7 @@ export async function render(container) {
         return;
       }
       if (!result.available) {
-        setUpdateStatus(`已是最新版本 v${result.currentVersion || '1.9.5'}。`);
+        setUpdateStatus(`已是最新版本 v${result.currentVersion || '1.9.6'}。`);
         return;
       }
       pendingUpdate = result;
@@ -903,7 +903,7 @@ export async function render(container) {
     const confirmed = await confirmDialog({
       title: `删除 ${monthLabel(month)} 的随记`,
       message:
-        '只删除手机本地这个月的随记和对应附件；任务、专注记录、其他月份以及网盘备份都不会受影响。确定删除吗？',
+        '只删除手机本地这个月的随记和对应附件；目标、专注记录、其他月份以及网盘备份都不会受影响。确定删除吗？',
       confirmText: '删除该月',
       danger: true,
     });
@@ -922,7 +922,7 @@ export async function render(container) {
   container.querySelector('[data-action="reset"]').addEventListener('click', async () => {
     const confirmed = await confirmDialog({
       title: '恢复初始状态',
-      message: '这会删除全部任务、随记、专注记录和设置，并恢复默认的示例内容。此操作无法撤销，请确认已完成备份。',
+      message: '这会删除全部目标、随记、专注记录和设置，并恢复默认的示例内容。此操作无法撤销，请确认已完成备份。',
       confirmText: '清空并恢复',
       danger: true,
     });

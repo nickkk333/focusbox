@@ -55,10 +55,10 @@ function miniTaskHtml(task) {
           ${due ? `<span class="due-badge ${due.tone}">${due.text}</span>` : ''}
           ${daily ? `<span class="meta-text">已打卡 ${task.checkinCount || 0} 天</span>` : ''}
           ${task.priority > 0 ? `<span class="priority-pill" style="color:${priority.color}">${icon('flag', 12)}${priority.label}</span>` : ''}
-          ${task.subtaskCount ? `<span class="meta-text">${task.subtaskDone}/${task.subtaskCount} 子任务</span>` : ''}
+          ${task.childCount ? `<span class="meta-text">${task.childDone || 0}/${task.childCount} 二级目标</span>` : ''}
         </span>
       </button>
-      <button type="button" class="btn btn-icon btn-ghost mini-focus" data-action="focus" title="用番茄钟专注此任务">
+      <button type="button" class="btn btn-icon btn-ghost mini-focus" data-action="focus" title="用番茄钟专注此目标">
         ${icon('play', 15)}
       </button>
     </div>
@@ -91,10 +91,10 @@ function renderFocusNow(state) {
           ? '放松一下，喝口水吧'
           : state.taskTitle
             ? `正在专注：${esc(state.taskTitle)}`
-            : '还没有选择任务，可以在番茄钟页面挑选'
+            : '还没有选择目标，可以在番茄钟页面挑选'
         : isBreak
           ? '完成一轮专注，站起来活动一下吧'
-          : '选择一个任务，从一个番茄开始'
+          : '选择一个目标，从一个番茄开始'
     }</p>
     <div class="goal-row">
       <span>今日目标</span>
@@ -155,26 +155,26 @@ export async function render(container) {
       </div>
       <div class="hero-actions">
         <button type="button" class="btn btn-primary btn-lg" data-action="hero-new-task">
-          ${icon('plus', 18)} 新建任务
+          ${icon('plus', 18)} 新建目标
         </button>
       </div>
     </section>
 
     <section class="stat-grid">
       ${statCard('timer', formatFocus(focusSeconds, { compact: true }), '今日专注', `${sessions} 个番茄`, 'tone-accent')}
-      ${statCard('check', String(doneToday), '今日完成', openToday ? `还有 ${openToday} 个今日任务` : '今日任务已清空', 'tone-green')}
+      ${statCard('check', String(doneToday), '今日完成', openToday ? `还有 ${openToday} 个今日目标` : '今日目标已清空', 'tone-green')}
       ${statCard('flame', `${streak} 天`, '连续专注', streak > 0 ? '保持得不错' : '从今天开始')}
-      ${statCard('alert', String(overdue), '逾期任务', overdue > 0 ? '需要尽快处理' : '非常清爽', overdue > 0 ? 'tone-amber' : '')}
+      ${statCard('alert', String(overdue), '逾期目标', overdue > 0 ? '需要尽快处理' : '非常清爽', overdue > 0 ? 'tone-amber' : '')}
     </section>
 
     <div class="today-grid">
       <section class="card today-tasks">
         <div class="card-head">
           <div>
-            <h3>今日任务</h3>
-            <p>${tasks.length ? `今天安排了 ${tasks.length} 件事` : '今天还没有安排任务'}</p>
+            <h3>今日目标</h3>
+            <p>${tasks.length ? `今天安排了 ${tasks.length} 个目标` : '今天还没有安排目标'}</p>
           </div>
-          <a class="card-link" href="#/tasks">全部任务${icon('arrow-right', 14)}</a>
+          <a class="card-link" href="#/goals">全部目标${icon('arrow-right', 14)}</a>
         </div>
         <form class="quick-add" id="today-quick-add">
           ${icon('plus', 17)}
@@ -185,7 +185,7 @@ export async function render(container) {
           ${
             tasks.length
               ? tasks.map(miniTaskHtml).join('')
-              : `<div class="mini-empty">${icon('smile', 22)}<span>今天没有需要处理的任务，享受这份从容吧。</span></div>`
+              : `<div class="mini-empty">${icon('smile', 22)}<span>今天没有需要处理的目标，享受这份从容吧。</span></div>`
           }
         </div>
       </section>
@@ -289,7 +289,7 @@ export async function render(container) {
     }
     try {
       await api.post('/api/tasks', { title, startDate: date, dueDate: date });
-      toast('任务已添加到今天', 'success');
+      toast('目标已添加到今天', 'success');
       refresh();
     } catch (error) {
       toast(error.message, 'error');
@@ -318,7 +318,7 @@ export async function render(container) {
       setTask(taskId, task?.title || null);
       location.hash = '#/pomodoro';
     } else if (action === 'open-task') {
-      location.hash = `#/tasks?task=${taskId}`;
+      location.hash = `#/goals?goal=${taskId}`;
     }
   });
 

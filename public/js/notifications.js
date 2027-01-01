@@ -6,7 +6,7 @@ import { syncReminderPlan } from './native.js';
 import { esc, relativeTime } from './utils.js';
 
 const KIND_META = {
-  task: { icon: 'tasks', label: '任务' },
+  task: { icon: 'target', label: '目标' },
   checkin: { icon: 'repeat', label: '打卡' },
   digest: { icon: 'today', label: '汇总' },
   pomodoro: { icon: 'timer', label: '番茄' },
@@ -35,7 +35,7 @@ let lastPlanSync = 0;
 
 /**
  * 把提醒计划同步给 Android 原生层（AlarmManager）。
- * 任务、随记变化后调用，避免刚新建的任务没有被排进系统提醒。
+ * 目标、随记变化后调用，避免刚新建的目标没有被排进系统提醒。
  */
 function schedulePlanSync(force = false) {
   if (force) {
@@ -70,7 +70,7 @@ function renderList() {
       <div class="notif-empty">
         ${icon('bell', 24)}
         <p>暂无提醒</p>
-        <small>任务到期、每日打卡和番茄结束时会在这里出现</small>
+        <small>目标到期、每日打卡和番茄结束时会在这里出现</small>
       </div>
     `;
     return;

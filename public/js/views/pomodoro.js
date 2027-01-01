@@ -74,7 +74,7 @@ function todayCardHtml(stats) {
     <div class="today-focus-stats">
       <div><strong>${totals.focusSessions || 0}</strong><span>番茄数</span></div>
       <div><strong>${totals.streak || 0}</strong><span>连续天数</span></div>
-      <div><strong>${totals.completedTasks || 0}</strong><span>完成任务</span></div>
+      <div><strong>${totals.completedTasks || 0}</strong><span>完成目标</span></div>
     </div>
   `;
 }
@@ -98,7 +98,7 @@ function timerSubText(state, interval) {
 
 function taskOptionsHtml(tasks, state) {
   const options = [
-    `<option value="">不关联任务（自由专注）</option>`,
+    `<option value="">不关联目标（自由专注）</option>`,
     ...tasks.map(
       (task) =>
         `<option value="${task.id}" ${String(state.taskId) === String(task.id) ? 'selected' : ''}>${esc(task.title)}</option>`
@@ -106,7 +106,7 @@ function taskOptionsHtml(tasks, state) {
   ];
   if (state.taskId && !tasks.some((task) => task.id === state.taskId)) {
     options.push(
-      `<option value="${state.taskId}" selected>${esc(state.taskTitle || '已归档的任务')}</option>`
+      `<option value="${state.taskId}" selected>${esc(state.taskTitle || '已归档的目标')}</option>`
     );
   }
   return options.join('');
@@ -163,7 +163,7 @@ export async function render(container) {
             <span class="timer-mode-label" id="timer-mode-label">${modeMeta(state.mode).label}</span>
             <strong class="timer-digits" id="timer-digits">${state.time}</strong>
             <span class="timer-task-label" id="timer-task-label">${
-              state.taskTitle ? esc(state.taskTitle) : state.mode === 'focus' ? '选择一个任务开始专注' : '放松一下'
+              state.taskTitle ? esc(state.taskTitle) : state.mode === 'focus' ? '选择一个目标开始专注' : '放松一下'
             }</span>
           </div>
         </div>
@@ -180,14 +180,14 @@ export async function render(container) {
         </div>
 
         <div class="timer-task-row">
-          <span class="task-picker-label">${icon('target', 15)}当前任务</span>
-          <select class="select" id="task-select" aria-label="选择专注任务">${taskOptionsHtml(tasks, state)}</select>
-          <a class="btn btn-ghost btn-sm" href="#/tasks">${icon('tasks', 15)}任务列表</a>
+          <span class="task-picker-label">${icon('target', 15)}当前目标</span>
+          <select class="select" id="task-select" aria-label="选择专注目标">${taskOptionsHtml(tasks, state)}</select>
+          <a class="btn btn-ghost btn-sm" href="#/goals">${icon('target', 15)}目标列表</a>
         </div>
 
         <p class="timer-tip">
           ${icon('sparkles', 14)}
-          专注时只做一件事。计时器会记录你的专注时长，并同步到任务和统计。
+          专注时只做一件事。计时器会记录你的专注时长，并同步到目标和统计。
         </p>
       </section>
 
@@ -259,7 +259,7 @@ export async function render(container) {
     taskLabel.textContent = stateValue.taskTitle
       ? stateValue.taskTitle
       : stateValue.mode === 'focus'
-        ? '选择一个任务开始专注'
+        ? '选择一个目标开始专注'
         : '放松一下';
     toggleButton.innerHTML = `${icon(stateValue.running ? 'pause' : 'play', 20)}<span>${
       stateValue.running

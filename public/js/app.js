@@ -92,8 +92,7 @@ const NAV_SECTIONS = [
     label: '工作台',
     items: [
       { route: 'today', label: '今日', icon: 'today' },
-      { route: 'goals', label: '目标', icon: 'target' },
-      { route: 'tasks', label: '任务', icon: 'tasks', badge: 'today' },
+      { route: 'goals', label: '目标', icon: 'target', badge: 'today' },
       { route: 'memos', label: '随记', icon: 'memo' },
     ],
   },
@@ -167,7 +166,7 @@ function shellHtml() {
           <div class="mini-timer" id="mini-timer" hidden></div>
           ${authState.enabled ? `<button type="button" class="btn btn-ghost btn-block logout-btn" id="logout-btn">${icon('logout', 16)}退出登录</button>` : ''}
           <div class="sidebar-meta">
-            <span>v1.9.5</span>
+            <span>v1.9.6</span>
             <span class="dot-sep">·</span>
             <span>离线</span>
           </div>
@@ -242,7 +241,7 @@ function renderMiniTimer(state) {
     <button type="button" class="mini-timer-main" data-action="open" title="打开番茄钟">
       <span class="mini-timer-mode">${esc(state.label)}</span>
       <strong>${state.time}</strong>
-      <span class="mini-timer-task">${esc(state.taskTitle || (state.mode === 'focus' ? '未选择任务' : '休息时间'))}</span>
+      <span class="mini-timer-task">${esc(state.taskTitle || (state.mode === 'focus' ? '未选择目标' : '休息时间'))}</span>
       <span class="mini-progress"><span style="width:${percent}%"></span></span>
     </button>
     <button type="button" class="btn btn-icon btn-soft mini-toggle" data-action="toggle" aria-label="${state.running ? '暂停' : '继续'}">

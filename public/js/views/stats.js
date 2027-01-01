@@ -148,7 +148,7 @@ function projectsHtml(projects) {
     return emptyState({
       iconName: 'folder',
       title: '还没有项目专注数据',
-      description: '给任务分配项目，完成番茄后就能看到时间分布。',
+      description: '给目标分配项目，完成番茄后就能看到时间分布。',
     });
   }
   const max = Math.max(...projects.map((project) => project.seconds), 1);
@@ -203,7 +203,7 @@ export async function render(container) {
     <section class="stat-grid">
       ${statCard('timer', formatFocus(totals.focusSeconds || 0, { compact: true }), '专注总时长', `最近 ${rangeLabel}`, 'tone-accent')}
       ${statCard('check', String(totals.focusSessions || 0), '完成番茄', `平均每天 ${((totals.focusSessions || 0) / activeRange).toFixed(1)} 个`)}
-      ${statCard('tasks', String(totals.completedTasks || 0), '完成任务', `最近 ${rangeLabel}`, 'tone-green')}
+      ${statCard('target', String(totals.completedTasks || 0), '完成目标', `最近 ${rangeLabel}`, 'tone-green')}
       ${statCard('flame', `${totals.streak || 0} 天`, '连续专注', totals.streak ? '继续保持' : '今天开始吧', 'tone-amber')}
     </section>
 
@@ -214,8 +214,8 @@ export async function render(container) {
       <section class="card overview-card">
         <div class="card-head">
           <div>
-            <h3>任务概览</h3>
-            <p>当前任务完成情况</p>
+            <h3>目标概览</h3>
+            <p>当前目标完成情况</p>
           </div>
           <span class="chip chip-static">${donePercent}% 完成</span>
         </div>
@@ -223,12 +223,12 @@ export async function render(container) {
           <div class="overview-percent">${donePercent}<small>%</small></div>
           <div class="overview-copy">
             <div class="progress"><span style="width:${donePercent}%"></span></div>
-            <p>共 ${totalTasks} 个任务，已完成 ${tasks.done || 0} 个</p>
+            <p>共 ${totalTasks} 个一级目标，已完成 ${tasks.done || 0} 个</p>
           </div>
         </div>
         <div class="overview-grid">
           <div><strong>${tasks.open || 0}</strong><span>未完成</span></div>
-          <div><strong>${tasks.today || 0}</strong><span>今日任务</span></div>
+          <div><strong>${tasks.today || 0}</strong><span>今日目标</span></div>
           <div><strong class="${tasks.overdue ? 'text-danger' : ''}">${tasks.overdue || 0}</strong><span>已逾期</span></div>
         </div>
       </section>

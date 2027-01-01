@@ -11,7 +11,7 @@
 const STORAGE_KEY = 'focusbox.local.v2';
 const NOTIFICATIONS_KEY = 'focusbox.local.notifications.v2';
 // 与 package.json / MainActivity 的发布版本一致；离线 APK 没有运行时配置文件，故内置常量。
-const VERSION = '1.9.5';
+const VERSION = '1.9.6';
 const PALETTE = ['#ef5b4c', '#f59e0b', '#2f9e79', '#4c7bf4', '#8b5cf6', '#ec4899', '#14b8a6', '#64748b'];
 const MODES = ['focus', 'short', 'long'];
 const TASK_TYPES = ['single', 'daily'];
@@ -71,14 +71,14 @@ const SETTINGS_DEFAULTS = Object.freeze({
 
 const WELCOME_MEMO = `# 欢迎使用专注盒子
 
-这里把 **随记**、**番茄钟** 和 **任务清单** 放在了一起，帮你从「记下来」到「专注完成」一步到位。
+这里把 **随记**、**番茄钟** 和 **目标清单** 放在了一起，帮你从「记下来」到「专注完成」一步到位。
 
 ## 快速上手
-1. 在「任务」页新建今天要做的事，设置优先级与预计时长。
-2. 到「番茄钟」页选择任务，开始一个 25 分钟的专注。
+1. 在「目标」页新建今天要做的事，设置优先级与预计时长，还能拆解二级目标。
+2. 到「番茄钟」页选择目标，开始一个 25 分钟的专注。
 3. 灵感闪现时，去「随记」页随手记录，支持 Markdown 与 #标签。
 
-> 小提示：番茄钟完成后会自动记录专注时长，并同步到任务和统计中。
+> 小提示：番茄钟完成后会自动记录专注时长，并同步到目标和统计中。
 
 #使用指南 #专注`;
 
@@ -325,7 +325,7 @@ function taskType(value, fallback = 'single') {
   return TASK_TYPES.includes(type) ? type : fallback;
 }
 
-// 某天是否落在任务的有效区间内（未设置边界视为不受限）。
+// 某天是否落在目标的有效区间内（未设置边界视为不受限）。
 function isOnDate(task, date) {
   const started = task.startDate == null || task.startDate <= date;
   const notEnded = task.dueDate == null || task.dueDate >= date;
@@ -595,6 +595,165 @@ export function createLocalApi({
     }
   }
 
+  // 1.9.6 起「目标」与「任务」合并为同一套数据：tasks 集合承载一级/二级目标。
+  // 旧版 goals（任意层级目标）与 subtasks（任务子项）会按确定性规则迁移成 tasks，
+  // 保证多台设备各自迁移后得到相同的 ID，不会在同步时产生重复记录。
+  function migratedTaskId(rawId, offset = 500000000) {
+    const id = asInt(rawId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+    if (!id) return 0;
+    const base = Math.floor(id / ID_NAMESPACE_SIZE) * ID_NAMESPACE_SIZE;
+    const seq = id - base;
+    let shifted = seq + offset;
+    if (shifted >= ID_NAMESPACE_SIZE) shifted = seq;
+    return base + shifted;
+  }
+
+  function convertedTaskFromGoal(goal, id, parentId, createdAt, updatedAt) {
+    const status = goal.status === 'done' ? 'done' : 'open';
+    return {
+      id,
+      projectId: asInt(goal.projectId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 }) || null,
+      parentId: parentId && parentId !== id ? parentId : null,
+      title: asText(goal.title, { max: 300 }).trim(),
+      notes: asText(goal.notes, { max: 20000 }),
+      priority: 0,
+      status,
+      taskType: 'single',
+      startDate: createdAt.slice(0, 10),
+      dueDate: null,
+      estimateMinutes: 0,
+      completedAt: status === 'done' ? isoOrNull(goal.completedAt) || updatedAt : null,
+      createdAt,
+      updatedAt,
+    };
+  }
+
+  function convertLegacyCollections({ tasks = [], goals = [], subtasks = [], memos = [] } = {}) {
+    const nextTasks = (Array.isArray(tasks) ? tasks : [])
+      .filter((row) => row && typeof row === 'object')
+      .map((row) => ({ ...row }));
+    for (const task of nextTasks) {
+      if (task.parentId === undefined) task.parentId = null;
+    }
+    const nextMemos = (Array.isArray(memos) ? memos : [])
+      .filter((row) => row && typeof row === 'object')
+      .map((row) => ({ ...row }));
+    const legacyGoals = (Array.isArray(goals) ? goals : []).filter(
+      (row) => row && typeof row === 'object' && !row.__converted
+    );
+    const legacySubtasks = (Array.isArray(subtasks) ? subtasks : []).filter(
+      (row) => row && typeof row === 'object'
+    );
+    if (!legacyGoals.length && !legacySubtasks.length) {
+      return { tasks: nextTasks, memos: nextMemos, goalIds: [], subtaskIds: [] };
+    }
+    const usedIds = new Set(
+      nextTasks
+        .map((row) => asInt(row.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 }))
+        .filter(Boolean)
+    );
+    const goalIds = [];
+    const subtaskIds = [];
+    const goalIdMap = new Map();
+    const goalRows = new Map();
+    for (const goal of legacyGoals) {
+      const oldId = asInt(goal.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      if (!oldId || goalRows.has(oldId)) continue;
+      goalRows.set(oldId, goal);
+      goalIds.push(oldId);
+      goalIdMap.set(oldId, migratedTaskId(oldId, 500000000));
+    }
+    for (const goal of goalRows.values()) {
+      const oldId = asInt(goal.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      const id = goalIdMap.get(oldId);
+      if (!id || usedIds.has(id)) continue;
+      const parentOld = asInt(goal.parentId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      let rootOld = null;
+      if (parentOld && parentOld !== oldId && goalRows.has(parentOld)) {
+        let cursor = goalRows.get(parentOld);
+        const seen = new Set([oldId]);
+        let guard = 0;
+        while (cursor && guard < 100) {
+          const cursorId = asInt(cursor.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+          if (seen.has(cursorId)) {
+            cursor = null;
+            break;
+          }
+          seen.add(cursorId);
+          const nextOld = asInt(cursor.parentId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+          if (!nextOld || nextOld === cursorId || !goalRows.has(nextOld)) {
+            rootOld = cursorId;
+            break;
+          }
+          cursor = goalRows.get(nextOld);
+          guard += 1;
+        }
+      }
+      const parentId = rootOld && rootOld !== oldId ? goalIdMap.get(rootOld) : null;
+      const title = asText(goal.title, { max: 300 }).trim();
+      if (!title) continue;
+      const createdAt = isoOrNull(goal.createdAt) || nowIso();
+      const updatedAt = isoOrNull(goal.updatedAt) || createdAt;
+      nextTasks.push(convertedTaskFromGoal(goal, id, parentId, createdAt, updatedAt));
+      usedIds.add(id);
+    }
+    for (const sub of legacySubtasks) {
+      const oldId = asInt(sub.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      const parentId = asInt(sub.taskId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      const title = asText(sub.title, { max: 300 }).trim();
+      if (!oldId || !parentId || !title || parentId === oldId) continue;
+      const id = migratedTaskId(oldId, 600000000);
+      if (!id || usedIds.has(id)) continue;
+      const parent = nextTasks.find((row) => row.id === parentId);
+      const done = Boolean(sub.done);
+      const createdAt = isoOrNull(sub.createdAt) || nowIso();
+      const updatedAt = isoOrNull(sub.updatedAt) || createdAt;
+      nextTasks.push({
+        id,
+        projectId: parent ? parent.projectId ?? null : null,
+        parentId,
+        title,
+        notes: '',
+        priority: 0,
+        status: done ? 'done' : 'open',
+        taskType: 'single',
+        startDate: createdAt.slice(0, 10),
+        dueDate: null,
+        estimateMinutes: 0,
+        completedAt: done ? updatedAt : null,
+        createdAt,
+        updatedAt,
+      });
+      usedIds.add(id);
+      subtaskIds.push(oldId);
+    }
+    for (const memo of nextMemos) {
+      const rawGoalId = asInt(memo.goalId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      if (rawGoalId && goalIdMap.has(rawGoalId)) memo.goalId = goalIdMap.get(rawGoalId);
+    }
+    return { tasks: nextTasks, memos: nextMemos, goalIds, subtaskIds };
+  }
+
+  function migrateLegacyState() {
+    const hasLegacy = state.goals.length > 0 || state.subtasks.length > 0;
+    const needsParent = state.tasks.some((task) => task.parentId === undefined);
+    if (!hasLegacy && !needsParent) return false;
+    const converted = convertLegacyCollections({
+      tasks: state.tasks,
+      goals: state.goals,
+      subtasks: state.subtasks,
+      memos: state.memos,
+    });
+    state.tasks = converted.tasks;
+    state.memos = converted.memos;
+    state.goals = [];
+    state.subtasks = [];
+    const at = nowIso();
+    for (const id of converted.goalIds) markDeleted('goals', id, at);
+    for (const id of converted.subtaskIds) markDeleted('subtasks', id, at);
+    return true;
+  }
+
   function syncRecordTime(key, record) {
     if (!record) return '';
     let time = '';
@@ -819,7 +978,7 @@ export function createLocalApi({
       }
       return `· ${task.title}（今天到期）`;
     });
-    if (rows.length > limit) lines.push(`…另有 ${rows.length - limit} 个任务`);
+    if (rows.length > limit) lines.push(`…另有 ${rows.length - limit} 个目标`);
     return lines.join('\n');
   }
 
@@ -827,6 +986,7 @@ export function createLocalApi({
     const rows = state.tasks
       .filter(
         (task) =>
+          task.parentId == null &&
           task.taskType === 'single' &&
           task.status === 'open' &&
           task.dueDate &&
@@ -839,9 +999,9 @@ export function createLocalApi({
     const overdue = rows.filter((task) => task.dueDate < date).length;
     const dueToday = rows.length - overdue;
     let title;
-    if (overdue && dueToday) title = `${overdue} 个任务逾期，${dueToday} 个今天到期`;
-    else if (overdue) title = `${overdue} 个任务已逾期`;
-    else title = `今天有 ${dueToday} 个任务到期`;
+    if (overdue && dueToday) title = `${overdue} 个目标逾期，${dueToday} 个今天到期`;
+    else if (overdue) title = `${overdue} 个目标已逾期`;
+    else title = `今天有 ${dueToday} 个目标到期`;
     return { title, body: taskLines(rows, date) };
   }
 
@@ -854,7 +1014,7 @@ export function createLocalApi({
       kind: 'task',
       title: summary.title,
       body: summary.body,
-      link: '#/tasks',
+      link: '#/goals',
       dedupeKey,
     });
   }
@@ -862,6 +1022,7 @@ export function createLocalApi({
   function dailyCheckinSummary(date) {
     const rows = state.tasks.filter(
       (task) =>
+        task.parentId == null &&
         task.taskType === 'daily' &&
         isOnDate(task, date) &&
         !state.checkins.some((checkin) => checkin.taskId === task.id && checkin.date === date)
@@ -869,14 +1030,14 @@ export function createLocalApi({
     if (!rows.length) return null;
 
     const total = state.tasks.filter(
-      (task) => task.taskType === 'daily' && isOnDate(task, date)
+      (task) => task.parentId == null && task.taskType === 'daily' && isOnDate(task, date)
     ).length;
     const done = Math.max(0, total - rows.length);
     const lines = rows.slice(0, 5).map((task) => `· ${task.title}`);
-    if (rows.length > 5) lines.push(`…另有 ${rows.length - 5} 个任务`);
+    if (rows.length > 5) lines.push(`…另有 ${rows.length - 5} 个目标`);
     return {
-      title: `还有 ${rows.length} 个每日任务待打卡`,
-      body: `今日 ${total} 个每日任务，已完成 ${done} 个。\n${lines.join('\n')}\n完成后去「今日」页打个卡吧。`,
+      title: `还有 ${rows.length} 个每日目标待打卡`,
+      body: `今日 ${total} 个每日目标，已完成 ${done} 个。\n${lines.join('\n')}\n完成后去「今日」页打个卡吧。`,
     };
   }
 
@@ -898,13 +1059,15 @@ export function createLocalApi({
     const { startIso, endIso } = zonedDayRange(date, timeZone);
     const openRows = state.tasks.filter(
       (task) =>
-        (task.taskType === 'single' && task.status === 'open' && isOnDate(task, date)) ||
-        (task.taskType === 'daily' &&
-          isOnDate(task, date) &&
-          !state.checkins.some((checkin) => checkin.taskId === task.id && checkin.date === date))
+        task.parentId == null &&
+        ((task.taskType === 'single' && task.status === 'open' && isOnDate(task, date)) ||
+          (task.taskType === 'daily' &&
+            isOnDate(task, date) &&
+            !state.checkins.some((checkin) => checkin.taskId === task.id && checkin.date === date)))
     );
     const doneRows = state.tasks.filter(
       (task) =>
+        task.parentId == null &&
         task.taskType === 'single' &&
         task.status === 'done' &&
         task.completedAt &&
@@ -986,7 +1149,7 @@ export function createLocalApi({
   function memoReminderSummary(date, timeZone) {
     const activity = dayActivity(date, timeZone);
     const parts = [];
-    if (activity.doneRows.length) parts.push(`完成 ${activity.doneRows.length} 个任务`);
+    if (activity.doneRows.length) parts.push(`完成 ${activity.doneRows.length} 个目标`);
     if (activity.checkinRows.length) parts.push(`${activity.checkinRows.length} 次打卡`);
     if (activity.focusMinutes) parts.push(`专注 ${activity.focusMinutes} 分钟`);
     const detail = parts.length ? `今天${parts.join('、')}，但还没有写随记。\n` : '';
@@ -1033,7 +1196,7 @@ export function createLocalApi({
     for (let offset = 0; offset < horizon; offset += 1) {
       const date = addDays(current.date, offset);
       if (settings.taskRemindersEnabled) {
-        push(`task-due:${date}`, date, settings.taskReminderTime, taskDueSummary(date), '#/tasks');
+        push(`task-due:${date}`, date, settings.taskReminderTime, taskDueSummary(date), '#/goals');
       }
       if (settings.dailyCheckinEnabled) {
         push(
@@ -1264,10 +1427,11 @@ export function createLocalApi({
             };
           }
           ensureSyncMeta();
+          const migrated = migrateLegacyState();
           markLegacySeeds();
           // 旧版数据没有同步元信息，首次升级时写入设备 ID 与种子标记，
-          // 避免每次启动重新生成命名空间。
-          if (!hadSyncMeta) persist(state.sync.pristine);
+          // 避免每次启动重新生成命名空间；旧目标迁移后也需要写回新结构。
+          if (!hadSyncMeta || migrated) persist(state.sync.pristine);
           seeded = true;
           loadNotifications();
           return;
@@ -1327,7 +1491,7 @@ export function createLocalApi({
       throw httpError(400, '关联打卡信息不完整');
     }
     const task = state.tasks.find((t) => t.id === fields.checkinTaskId);
-    if (!task || task.taskType !== 'daily') throw httpError(400, '关联的每日打卡任务不存在');
+    if (!task || task.taskType !== 'daily') throw httpError(400, '关联的每日打卡目标不存在');
     if (!isDateInTaskRange(task, fields.checkinDate)) throw httpError(400, '关联日期不在打卡时间段内');
     return fields;
   }
@@ -1340,7 +1504,7 @@ export function createLocalApi({
     const link = memoCheckinFields(row);
     const task = link.checkinTaskId ? state.tasks.find((t) => t.id === link.checkinTaskId) : null;
     const goalId = memoGoalId(row);
-    const goal = goalId ? state.goals.find((g) => g.id === goalId) : null;
+    const goal = goalId ? state.tasks.find((g) => g.id === goalId) : null;
     return {
       id: row.id,
       content: row.content,
@@ -1360,7 +1524,7 @@ export function createLocalApi({
 
   function validateMemoGoalId(value) {
     const goalId = parseId(value);
-    if (!state.goals.some((g) => g.id === goalId)) throw httpError(400, '关联的目标不存在');
+    if (!state.tasks.some((g) => g.id === goalId)) throw httpError(400, '关联的目标不存在');
     return goalId;
   }
 
@@ -1371,44 +1535,30 @@ export function createLocalApi({
     while (current && !seen.has(current.id)) {
       seen.add(current.id);
       titles.unshift(current.title);
-      current = current.parentId != null ? state.goals.find((g) => g.id === current.parentId) : null;
+      current = current.parentId != null ? state.tasks.find((g) => g.id === current.parentId) : null;
     }
     return titles.join(' / ');
   }
 
+  // 兼容 1.9.5 的目标接口：统一模型下所有目标就是 tasks 记录，
+  // 一级目标 parentId 为 null，二级目标 parentId 指向一级目标。
   function mapGoal(goal) {
     const project = goal.projectId != null ? state.projects.find((p) => p.id === goal.projectId) : null;
-    const parent = goal.parentId != null ? state.goals.find((g) => g.id === goal.parentId) : null;
-    const children = state.goals.filter((g) => g.parentId === goal.id);
-    const descendantIds = new Set();
-    const queue = children.slice();
-    while (queue.length) {
-      const item = queue.pop();
-      if (descendantIds.has(item.id)) continue;
-      descendantIds.add(item.id);
-      for (const child of state.goals) {
-        if (child.parentId === item.id && !descendantIds.has(child.id)) queue.push(child);
-      }
-    }
+    const parent = goal.parentId != null ? state.tasks.find((g) => g.id === goal.parentId) : null;
+    const children = state.tasks.filter((g) => g.parentId === goal.id);
+    const descendantIds = new Set(children.map((g) => g.id));
     const subtreeIds = new Set([goal.id, ...descendantIds]);
-    const descendants = state.goals.filter((g) => descendantIds.has(g.id));
-    const doneDescendants = descendants.filter((g) => g.status === 'done').length;
-    const memos = state.memos.filter((m) => m.goalId === goal.id).length;
-    const subtreeMemos = state.memos.filter((m) => m.goalId != null && subtreeIds.has(m.goalId)).length;
-    let depth = 0;
-    let cursor = parent;
-    const seen = new Set([goal.id]);
-    while (cursor && !seen.has(cursor.id)) {
-      seen.add(cursor.id);
-      depth += 1;
-      cursor = cursor.parentId != null ? state.goals.find((g) => g.id === cursor.parentId) : null;
-    }
-    const progress =
-      descendants.length > 0
-        ? Math.round((doneDescendants / descendants.length) * 100)
-        : goal.status === 'done'
-          ? 100
-          : 0;
+    const doneChildren = children.filter((g) => g.status === 'done').length;
+    const memos = state.memos.filter((m) => memoGoalId(m) === goal.id).length;
+    const subtreeMemos = state.memos.filter(
+      (m) => memoGoalId(m) != null && subtreeIds.has(memoGoalId(m))
+    ).length;
+    const depth = parent ? 1 : 0;
+    const progress = children.length
+      ? Math.round((doneChildren / children.length) * 100)
+      : goal.status === 'done'
+        ? 100
+        : 0;
     return {
       id: goal.id,
       projectId: goal.projectId,
@@ -1422,12 +1572,12 @@ export function createLocalApi({
       notes: goal.notes || '',
       status: goal.status === 'done' ? 'done' : 'open',
       childCount: children.length,
-      descendantCount: descendants.length,
-      doneCount: doneDescendants,
+      descendantCount: children.length,
+      doneCount: doneChildren,
       progress,
       memoCount: memos,
       subtreeMemoCount: subtreeMemos,
-      completedAt: goal.completedAt,
+      completedAt: goal.completedAt || null,
       createdAt: goal.createdAt,
       updatedAt: goal.updatedAt,
     };
@@ -1438,15 +1588,15 @@ export function createLocalApi({
     return a.id - b.id;
   }
 
-  function goalDescendantIds(goalId) {
-    const result = new Set([goalId]);
-    const queue = [goalId];
+  function goalDescendantIds(taskId) {
+    const result = new Set([taskId]);
+    const queue = [taskId];
     while (queue.length) {
       const current = queue.pop();
-      for (const goal of state.goals) {
-        if (goal.parentId === current && !result.has(goal.id)) {
-          result.add(goal.id);
-          queue.push(goal.id);
+      for (const row of state.tasks) {
+        if (row.parentId === current && !result.has(row.id)) {
+          result.add(row.id);
+          queue.push(row.id);
         }
       }
     }
@@ -1458,12 +1608,12 @@ export function createLocalApi({
     let totalTasks = 0;
     if (computed) {
       openTasks = state.tasks.filter(
-        (t) => t.projectId === project.id && (
+        (t) => t.parentId == null && t.projectId === project.id && (
           (t.taskType === 'single' && t.status === 'open') ||
           (t.taskType === 'daily' && isOnDate(t, date))
         )
       ).length;
-      totalTasks = state.tasks.filter((t) => t.projectId === project.id).length;
+      totalTasks = state.tasks.filter((t) => t.parentId == null && t.projectId === project.id).length;
     }
     return {
       id: project.id,
@@ -1477,6 +1627,8 @@ export function createLocalApi({
 
   function mapTask(task, extra = {}) {
     const project = task.projectId != null ? state.projects.find((p) => p.id === task.projectId) : null;
+    const parent = task.parentId != null ? state.tasks.find((t) => t.id === task.parentId) : null;
+    const children = state.tasks.filter((t) => t.parentId === task.id);
     const focusSeconds = state.sessions
       .filter((s) => s.taskId === task.id && s.mode === 'focus' && s.completed === true)
       .reduce((sum, s) => sum + s.durationSeconds, 0);
@@ -1485,11 +1637,20 @@ export function createLocalApi({
       .reduce((sum, e) => sum + e.minutes, 0);
     const subtasksFor = state.subtasks.filter((s) => s.taskId === task.id);
     const checkinsFor = state.checkins.filter((c) => c.taskId === task.id);
+    const memoIds = new Set();
+    for (const memo of state.memos) {
+      if (memoGoalId(memo) === task.id) memoIds.add(memo.id);
+      else if (memoCheckinFields(memo).checkinTaskId === task.id) memoIds.add(memo.id);
+    }
+    const childDone = children.filter((t) => t.status === 'done').length;
     return {
       id: task.id,
       projectId: task.projectId,
       projectName: project ? project.name : null,
       projectColor: project ? project.color : null,
+      parentId: task.parentId ?? null,
+      parentTitle: parent ? parent.title : null,
+      depth: parent ? 1 : 0,
       title: task.title,
       notes: task.notes,
       priority: task.priority,
@@ -1503,8 +1664,11 @@ export function createLocalApi({
       updatedAt: task.updatedAt,
       focusSeconds: focusSeconds || 0,
       manualMinutes: manualMinutes || 0,
-      subtaskCount: subtasksFor.length || 0,
-      subtaskDone: subtasksFor.filter((s) => s.done).length || 0,
+      childCount: children.length,
+      childDone,
+      memoCount: memoIds.size,
+      subtaskCount: Math.max(children.length, subtasksFor.length),
+      subtaskDone: Math.max(childDone, subtasksFor.filter((s) => s.done).length),
       checkinCount: extra.checkinCount ?? checkinsFor.length ?? 0,
       checkedToday: Boolean(extra.checkedToday),
     };
@@ -1680,10 +1844,10 @@ export function createLocalApi({
     return { ok: true };
   }
 
-  /* ---------- goals（可任意层级拆解的目标） ---------- */
+  /* ---------- goals（兼容接口：统一映射到 tasks 中的两级目标） ---------- */
 
   function listGoals(q) {
-    let rows = state.goals.slice();
+    let rows = state.tasks.slice();
     if (q.projectId !== undefined && q.projectId !== '') {
       if (q.projectId === 'none') rows = rows.filter((g) => g.projectId == null);
       else {
@@ -1691,9 +1855,10 @@ export function createLocalApi({
         rows = rows.filter((g) => g.projectId === pid);
       }
     }
+    const rowIds = new Set(rows.map((row) => row.id));
     const byParent = new Map();
     for (const goal of rows) {
-      const key = goal.parentId == null ? null : String(goal.parentId);
+      const key = goal.parentId != null && rowIds.has(goal.parentId) ? String(goal.parentId) : null;
       const list = byParent.get(key) || [];
       list.push(goal);
       byParent.set(key, list);
@@ -1710,7 +1875,6 @@ export function createLocalApi({
       }
     };
     walk(null);
-    // 兜底：父目标不在筛选结果或出现异常的孤立节点也要能显示。
     for (const goal of rows) {
       if (!visited.has(goal.id)) ordered.push(goal);
     }
@@ -1719,24 +1883,24 @@ export function createLocalApi({
 
   function getGoal(idParam, q) {
     const id = parseId(idParam);
-    const goal = state.goals.find((g) => g.id === id);
+    const goal = state.tasks.find((g) => g.id === id);
     if (!goal) throw httpError(404, '目标不存在');
     const ancestors = [];
     const seen = new Set([goal.id]);
     let cursor = goal;
     while (cursor.parentId != null) {
-      const parent = state.goals.find((g) => g.id === cursor.parentId);
+      const parent = state.tasks.find((g) => g.id === cursor.parentId);
       if (!parent || seen.has(parent.id)) break;
       seen.add(parent.id);
       ancestors.unshift({ id: parent.id, title: parent.title });
       cursor = parent;
     }
-    const children = state.goals
+    const children = state.tasks
       .filter((g) => g.parentId === id)
       .sort(goalComparator)
       .map(mapGoal);
     const memoRows = state.memos
-      .filter((m) => m.goalId === id)
+      .filter((m) => memoGoalId(m) === id)
       .sort(memoComparator)
       .map(mapMemo);
     return {
@@ -1747,134 +1911,27 @@ export function createLocalApi({
     };
   }
 
-  function resolveGoalParentId(rawParent) {
-    if (rawParent === null || rawParent === '' || rawParent === undefined) return null;
-    const parentId = parseId(rawParent);
-    const parent = state.goals.find((g) => g.id === parentId);
-    if (!parent) throw httpError(400, '父目标不存在');
-    return parent;
-  }
-
   function createGoal(body) {
-    const title = asText(body.title, { max: 300 }).trim();
-    if (!title) throw httpError(400, '目标标题不能为空');
-    const parent = resolveGoalParentId(body.parentId);
-    let projectId = parent ? parent.projectId : null;
-    if (!parent && body.projectId !== undefined && body.projectId !== null && body.projectId !== '') {
-      projectId = parseId(body.projectId);
-      if (!state.projects.some((p) => p.id === projectId)) throw httpError(400, '所选项目不存在');
-    }
-    const notes = asText(body.notes, { max: 20000 });
-    const createdAt = nowIso();
-    const goal = {
-      id: nextId(state.goals, 'goals'),
-      projectId,
-      parentId: parent ? parent.id : null,
-      title,
-      notes,
-      status: 'open',
-      completedAt: null,
-      createdAt,
-      updatedAt: createdAt,
-    };
-    state.goals.push(goal);
-    clearDeleted('goals', goal.id);
-    persist();
-    return { goal: mapGoal(goal) };
+    const result = createTask(body || {});
+    const raw = state.tasks.find((g) => g.id === result.task.id);
+    return { goal: mapGoal(raw) };
   }
 
   function patchGoal(idParam, body) {
-    const id = parseId(idParam);
-    const goal = state.goals.find((g) => g.id === id);
-    if (!goal) throw httpError(404, '目标不存在');
-    const updates = {};
-    if (body.title !== undefined) {
-      const title = asText(body.title, { max: 300 }).trim();
-      if (!title) throw httpError(400, '目标标题不能为空');
-      updates.title = title;
-    }
-    if (body.notes !== undefined) updates.notes = asText(body.notes, { max: 20000 });
-    if (body.status !== undefined) {
-      const status = String(body.status);
-      if (!['open', 'done'].includes(status)) throw httpError(400, '无效的目标状态');
-      updates.status = status;
-      updates.completedAt = status === 'done' ? nowIso() : null;
-    }
-    let nextParentId = goal.parentId;
-    if (body.parentId !== undefined) {
-      const parent = resolveGoalParentId(body.parentId);
-      if (parent) {
-        if (parent.id === id) throw httpError(400, '目标不能作为自己的父目标');
-        if (goalDescendantIds(id).has(parent.id)) throw httpError(400, '不能把目标移动到它的子目标下');
-      }
-      nextParentId = parent ? parent.id : null;
-      updates.parentId = nextParentId;
-    }
-    let nextProjectId = goal.projectId;
-    if (body.projectId !== undefined && body.parentId === undefined && nextParentId == null) {
-      if (body.projectId === null || body.projectId === '') {
-        nextProjectId = null;
-      } else {
-        const pid = parseId(body.projectId);
-        if (!state.projects.some((p) => p.id === pid)) throw httpError(400, '所选项目不存在');
-        nextProjectId = pid;
-      }
-      updates.projectId = nextProjectId;
-    }
-    if (nextParentId != null) {
-      const parent = state.goals.find((g) => g.id === nextParentId);
-      const derived = parent ? parent.projectId : null;
-      if (derived !== goal.projectId) {
-        nextProjectId = derived;
-        updates.projectId = derived;
-      }
-    }
-    const touchedAt = nowIso();
-    updates.updatedAt = touchedAt;
-    Object.assign(goal, updates);
-    // 子目标跟随父目标的所属项目，避免同一分支跨项目。
-    if ('projectId' in updates) {
-      for (const descendantId of goalDescendantIds(id)) {
-        if (descendantId === id) continue;
-        const row = state.goals.find((g) => g.id === descendantId);
-        if (row) {
-          row.projectId = nextProjectId;
-          row.updatedAt = touchedAt;
-        }
-      }
-    }
-    persist();
-    return { goal: mapGoal(goal) };
+    const result = patchTask(idParam, body || {});
+    const raw = state.tasks.find((g) => g.id === result.task.id);
+    return { goal: mapGoal(raw) };
   }
 
   function toggleGoal(idParam) {
-    const id = parseId(idParam);
-    const goal = state.goals.find((g) => g.id === id);
-    if (!goal) throw httpError(404, '目标不存在');
-    const status = goal.status === 'done' ? 'open' : 'done';
-    goal.status = status;
-    goal.completedAt = status === 'done' ? nowIso() : null;
-    goal.updatedAt = nowIso();
-    persist();
-    return { goal: mapGoal(goal) };
+    const result = toggleTask(idParam, {});
+    const raw = state.tasks.find((g) => g.id === result.task.id);
+    return { goal: mapGoal(raw) };
   }
 
   function deleteGoal(idParam) {
-    const id = parseId(idParam);
-    const goal = state.goals.find((g) => g.id === id);
-    if (!goal) throw httpError(404, '目标不存在');
-    const ids = goalDescendantIds(id);
-    for (const goalId of ids) markDeleted('goals', goalId);
-    state.goals = state.goals.filter((g) => !ids.has(g.id));
-    const touchedAt = minuteIso(nowIso());
-    for (const memo of state.memos) {
-      if (memo.goalId != null && ids.has(memo.goalId)) {
-        memo.goalId = null;
-        memo.updatedAt = touchedAt;
-      }
-    }
-    persist();
-    return { ok: true, deleted: ids.size };
+    const result = deleteTask(idParam);
+    return { ok: true, deleted: result.deleted || 1 };
   }
 
   /* ---------- tasks ---------- */
@@ -1883,6 +1940,16 @@ export function createLocalApi({
     const today = validDateOrToday(q.date, nowIso());
     const status = String(q.status || 'open');
     const predicates = [];
+    const includeChildren = String(q.includeChildren || '') === '1' || String(q.includeChildren) === 'true';
+    if (!includeChildren) predicates.push((t) => t.parentId == null);
+    if (q.parentId !== undefined && q.parentId !== '') {
+      if (q.parentId === 'none') predicates.push((t) => t.parentId == null);
+      else if (q.parentId === 'any') predicates.push((t) => t.parentId != null);
+      else {
+        const parentPid = parseId(q.parentId);
+        predicates.push((t) => t.parentId === parentPid);
+      }
+    }
     if (status === 'open') {
       predicates.push(
         (t) => (t.taskType === 'single' && t.status === 'open') || (t.taskType === 'daily' && isOnDate(t, today))
@@ -1890,7 +1957,7 @@ export function createLocalApi({
     } else if (status === 'done') {
       predicates.push((t) => t.taskType === 'single' && t.status === 'done');
     } else if (status !== 'all') {
-      throw httpError(400, '无效的任务状态筛选');
+      throw httpError(400, '无效的目标状态筛选');
     }
 
     if (q.projectId !== undefined && q.projectId !== '') {
@@ -1934,8 +2001,12 @@ export function createLocalApi({
   function getTask(idParam, q) {
     const id = parseId(idParam);
     const task = state.tasks.find((t) => t.id === id);
-    if (!task) throw httpError(404, '任务不存在');
+    if (!task) throw httpError(404, '目标不存在');
     const subtasks = state.subtasks.filter((s) => s.taskId === id).sort(subtaskComparator).map(mapSubtask);
+    const children = state.tasks
+      .filter((t) => t.parentId === id)
+      .sort(taskComparator)
+      .map((child) => mapTask(child));
     const timeEntries = state.timeEntries.filter((e) => e.taskId === id).sort(timeEntryComparator).map(mapTimeEntry);
     const sessions = state.sessions
       .filter((s) => s.taskId === id)
@@ -1958,10 +2029,18 @@ export function createLocalApi({
           .sort(memoComparator)
           .map(mapMemo)
       : [];
+    const memos = state.memos
+      .filter((m) => memoGoalId(m) === id)
+      .sort(memoComparator)
+      .map(mapMemo);
+    const parent = task.parentId != null ? state.tasks.find((t) => t.id === task.parentId) : null;
     const today = validDateOrToday(q.date, nowIso());
     return {
       task: mapTask(task, { checkinCount: checkins.length, checkedToday: checkins.includes(today) }),
+      parent: parent ? mapTask(parent) : null,
+      children,
       subtasks,
+      memos,
       timeEntries,
       sessions,
       checkins,
@@ -1971,26 +2050,57 @@ export function createLocalApi({
 
   function createTask(body) {
     const title = asText(body.title, { max: 300 }).trim();
-    if (!title) throw httpError(400, '任务标题不能为空');
-    let projectId = null;
-    if (body.projectId !== undefined && body.projectId !== null && body.projectId !== '') {
+    if (!title) throw httpError(400, '目标标题不能为空');
+    let parent = null;
+    if (body.parentId !== undefined && body.parentId !== null && body.parentId !== '') {
+      const parentId = parseId(body.parentId);
+      parent = state.tasks.find((t) => t.id === parentId);
+      if (!parent) throw httpError(400, '父目标不存在');
+      if (parent.parentId != null) throw httpError(400, '最多支持两级目标，不能再拆解第三级');
+    }
+    let projectId = parent ? parent.projectId ?? null : null;
+    if (!parent && body.projectId !== undefined && body.projectId !== null && body.projectId !== '') {
       projectId = parseId(body.projectId);
       if (!state.projects.some((p) => p.id === projectId)) throw httpError(400, '所选项目不存在');
     }
     const notes = asText(body.notes, { max: 20000 });
+    const createdAt = nowIso();
+    if (parent) {
+      const task = {
+        id: nextId(state.tasks, 'tasks'),
+        projectId,
+        parentId: parent.id,
+        title,
+        notes,
+        priority: 0,
+        status: 'open',
+        taskType: 'single',
+        startDate: null,
+        dueDate: null,
+        estimateMinutes: 0,
+        completedAt: null,
+        createdAt,
+        updatedAt: createdAt,
+      };
+      state.tasks.push(task);
+      clearDeleted('tasks', task.id);
+      parent.updatedAt = createdAt;
+      persist();
+      return { task: mapTask(task) };
+    }
     const priority = asInt(body.priority, { min: 0, max: 3, fallback: 0 });
     const estimateMinutes = asInt(body.estimateMinutes, { min: 0, max: 100000, fallback: 0 });
-    const createdAt = nowIso();
     const type = taskType(body.taskType);
     const startDate = body.startDate === undefined || body.startDate === ''
       ? createdAt.slice(0, 10)
       : asDateString(body.startDate);
     const dueDate = asDateString(body.dueDate);
     if (startDate && dueDate && startDate > dueDate) throw httpError(400, '开始日期不能晚于截止日期');
-    if (type === 'daily' && !dueDate) throw httpError(400, '每日打卡任务需要设置结束日期');
+    if (type === 'daily' && !dueDate) throw httpError(400, '每日打卡目标需要设置结束日期');
     const task = {
       id: nextId(state.tasks, 'tasks'),
       projectId,
+      parentId: null,
       title,
       notes,
       priority,
@@ -2012,34 +2122,37 @@ export function createLocalApi({
   function patchTask(idParam, body) {
     const id = parseId(idParam);
     const task = state.tasks.find((t) => t.id === id);
-    if (!task) throw httpError(404, '任务不存在');
+    if (!task) throw httpError(404, '目标不存在');
+    const isChild = task.parentId != null;
     const updates = {};
     if (body.taskType !== undefined && taskType(body.taskType) !== task.taskType) {
-      throw httpError(400, '任务类型创建后不能修改');
+      throw httpError(400, '目标类型创建后不能修改');
     }
     if (body.title !== undefined) {
       const title = asText(body.title, { max: 300 }).trim();
-      if (!title) throw httpError(400, '任务标题不能为空');
+      if (!title) throw httpError(400, '目标标题不能为空');
       updates.title = title;
     }
     if (body.notes !== undefined) updates.notes = asText(body.notes, { max: 20000 });
-    if (body.priority !== undefined) updates.priority = asInt(body.priority, { min: 0, max: 3, fallback: task.priority });
-    if (body.estimateMinutes !== undefined) {
-      updates.estimateMinutes = asInt(body.estimateMinutes, { min: 0, max: 100000, fallback: task.estimateMinutes });
-    }
-    if (body.startDate !== undefined) updates.startDate = asDateString(body.startDate);
-    if (body.dueDate !== undefined) updates.dueDate = asDateString(body.dueDate);
-    if (body.projectId !== undefined) {
-      if (body.projectId === null || body.projectId === '') updates.projectId = null;
-      else {
-        const pid = parseId(body.projectId);
-        if (!state.projects.some((p) => p.id === pid)) throw httpError(400, '所选项目不存在');
-        updates.projectId = pid;
+    if (!isChild) {
+      if (body.priority !== undefined) updates.priority = asInt(body.priority, { min: 0, max: 3, fallback: task.priority });
+      if (body.estimateMinutes !== undefined) {
+        updates.estimateMinutes = asInt(body.estimateMinutes, { min: 0, max: 100000, fallback: task.estimateMinutes });
+      }
+      if (body.startDate !== undefined) updates.startDate = asDateString(body.startDate);
+      if (body.dueDate !== undefined) updates.dueDate = asDateString(body.dueDate);
+      if (body.projectId !== undefined) {
+        if (body.projectId === null || body.projectId === '') updates.projectId = null;
+        else {
+          const pid = parseId(body.projectId);
+          if (!state.projects.some((p) => p.id === pid)) throw httpError(400, '所选项目不存在');
+          updates.projectId = pid;
+        }
       }
     }
     if (body.status !== undefined) {
       const status = String(body.status);
-      if (!['open', 'done'].includes(status)) throw httpError(400, '无效的任务状态');
+      if (!['open', 'done'].includes(status)) throw httpError(400, '无效的目标状态');
       updates.status = status;
       updates.completedAt = status === 'done' ? nowIso() : null;
     }
@@ -2047,9 +2160,19 @@ export function createLocalApi({
     const finalDue = 'dueDate' in updates ? updates.dueDate : task.dueDate;
     if (finalStart && finalDue && finalStart > finalDue) throw httpError(400, '开始日期不能晚于截止日期');
     if (task.taskType === 'daily' && !finalDue) throw httpError(400, '每日打卡任务需要设置结束日期');
-    updates.updatedAt = nowIso();
+    const touchedAt = nowIso();
+    updates.updatedAt = touchedAt;
     Object.assign(task, updates);
-    // 调整每日打卡任务时间段后，清掉落在区间外的打卡记录。
+    // 一级目标调整所属项目时，二级目标一起跟随，避免同一分支跨项目。
+    if ('projectId' in updates) {
+      for (const child of state.tasks) {
+        if (child.parentId === id && child.projectId !== task.projectId) {
+          child.projectId = task.projectId;
+          child.updatedAt = touchedAt;
+        }
+      }
+    }
+    // 调整每日打卡目标时间段后，清掉落在区间外的打卡记录。
     if (task.taskType === 'daily' && ('startDate' in updates || 'dueDate' in updates)) {
       if (finalStart) state.checkins = state.checkins.filter((c) => !(c.taskId === id && c.date < finalStart));
       if (finalDue) state.checkins = state.checkins.filter((c) => !(c.taskId === id && c.date > finalDue));
@@ -2067,7 +2190,7 @@ export function createLocalApi({
   function toggleTask(idParam, body) {
     const id = parseId(idParam);
     const task = state.tasks.find((t) => t.id === id);
-    if (!task) throw httpError(404, '任务不存在');
+    if (!task) throw httpError(404, '目标不存在');
     if (task.taskType === 'daily') {
       const date = asDateString(body.date) || nowIso().slice(0, 10);
       if (!isDateInTaskRange(task, date)) throw httpError(400, '该日期不在打卡时间段内');
@@ -2102,44 +2225,51 @@ export function createLocalApi({
   function deleteTask(idParam) {
     const id = parseId(idParam);
     const task = state.tasks.find((t) => t.id === id);
-    if (!task) throw httpError(404, '任务不存在');
+    if (!task) throw httpError(404, '目标不存在');
+    const ids = goalDescendantIds(id);
     for (const row of state.checkins) {
-      if (row.taskId === id) markDeleted('checkins', row.id);
+      if (ids.has(row.taskId)) markDeleted('checkins', row.id);
     }
     for (const row of state.subtasks) {
-      if (row.taskId === id) markDeleted('subtasks', row.id);
+      if (ids.has(row.taskId)) markDeleted('subtasks', row.id);
     }
     for (const row of state.timeEntries) {
-      if (row.taskId === id) markDeleted('timeEntries', row.id);
+      if (ids.has(row.taskId)) markDeleted('timeEntries', row.id);
     }
-    state.checkins = state.checkins.filter((c) => c.taskId !== id);
-    state.subtasks = state.subtasks.filter((s) => s.taskId !== id);
-    state.timeEntries = state.timeEntries.filter((e) => e.taskId !== id);
-    // 删除打卡任务时保留随记，只解除随记上的打卡关联。
+    state.checkins = state.checkins.filter((c) => !ids.has(c.taskId));
+    state.subtasks = state.subtasks.filter((s) => !ids.has(s.taskId));
+    state.timeEntries = state.timeEntries.filter((e) => !ids.has(e.taskId));
+    // 删除目标时保留随记，只解除目标/打卡关联。
     const touchedAt = nowIso();
     for (const memo of state.memos) {
-      if (memo.checkinTaskId === id) {
+      let changed = false;
+      if (memo.checkinTaskId != null && ids.has(memo.checkinTaskId)) {
         memo.checkinTaskId = null;
         memo.checkinDate = null;
-        memo.updatedAt = minuteIso(touchedAt);
+        changed = true;
       }
+      if (memo.goalId != null && ids.has(memo.goalId)) {
+        memo.goalId = null;
+        changed = true;
+      }
+      if (changed) memo.updatedAt = minuteIso(touchedAt);
     }
     // sessions.task_id 通过 ON DELETE SET NULL 置空，记录本身保留。
     for (const s of state.sessions) {
-      if (s.taskId === id) {
+      if (ids.has(s.taskId)) {
         s.taskId = null;
         s.updatedAt = touchedAt;
       }
     }
-    state.tasks = state.tasks.filter((t) => t.id !== id);
-    markDeleted('tasks', id);
+    state.tasks = state.tasks.filter((t) => !ids.has(t.id));
+    for (const removedId of ids) markDeleted('tasks', removedId);
     persist();
-    return { ok: true };
+    return { ok: true, deleted: ids.size };
   }
 
   function addSubtask(idParam, body) {
     const taskId = parseId(idParam);
-    if (!state.tasks.some((t) => t.id === taskId)) throw httpError(404, '任务不存在');
+    if (!state.tasks.some((t) => t.id === taskId)) throw httpError(404, '目标不存在');
     const title = asText(body.title, { max: 300 }).trim();
     if (!title) throw httpError(400, '子任务内容不能为空');
     const createdAt = nowIso();
@@ -2186,7 +2316,7 @@ export function createLocalApi({
 
   function addTime(idParam, body) {
     const taskId = parseId(idParam);
-    if (!state.tasks.some((t) => t.id === taskId)) throw httpError(404, '任务不存在');
+    if (!state.tasks.some((t) => t.id === taskId)) throw httpError(404, '目标不存在');
     const minutes = asInt(body.minutes, { min: 1, max: 1440, fallback: 0 });
     if (!minutes) throw httpError(400, '请输入有效的分钟数（1-1440）');
     const note = asText(body.note, { max: 200 });
@@ -2414,13 +2544,14 @@ export function createLocalApi({
 
   function taskCounts(date) {
     const openTasks = state.tasks.filter(
-      (t) => (t.taskType === 'single' && t.status === 'open') || (t.taskType === 'daily' && isOnDate(t, date))
+      (t) => t.parentId == null && ((t.taskType === 'single' && t.status === 'open') || (t.taskType === 'daily' && isOnDate(t, date)))
     ).length;
-    const doneTasks = state.tasks.filter((t) => t.taskType === 'single' && t.status === 'done').length;
+    const doneTasks = state.tasks.filter((t) => t.parentId == null && t.taskType === 'single' && t.status === 'done').length;
     const overdueTasks = state.tasks.filter(
-      (t) => t.taskType === 'single' && t.status === 'open' && t.dueDate != null && t.dueDate < date
+      (t) => t.parentId == null && t.taskType === 'single' && t.status === 'open' && t.dueDate != null && t.dueDate < date
     ).length;
     const todayTasks = state.tasks.filter((t) => {
+      if (t.parentId != null) return false;
       if (t.taskType === 'single' && t.status === 'open' && isOnDate(t, date)) return true;
       if (
         t.taskType === 'daily' && isOnDate(t, date) &&
@@ -2488,7 +2619,7 @@ export function createLocalApi({
     const activeDays = daily.filter((item) => item.focusSeconds > 0).length;
 
     const completedTasks = state.tasks.filter((t) => {
-      if (t.taskType !== 'single' || t.status !== 'done' || !t.completedAt) return false;
+      if (t.parentId != null || t.taskType !== 'single' || t.status !== 'done' || !t.completedAt) return false;
       const day = toLocalDate(t.completedAt, offsetMinutes);
       return day >= from && day <= today;
     }).length;
@@ -2566,7 +2697,7 @@ export function createLocalApi({
       },
       projects: [
         ...projectRows.map((row) => ({ id: row.id, name: row.name, color: row.color, seconds: row.seconds })),
-        ...(untracked > 0 ? [{ id: null, name: '未关联任务', color: '#94a3b8', seconds: untracked }] : []),
+        ...(untracked > 0 ? [{ id: null, name: '未关联目标', color: '#94a3b8', seconds: untracked }] : []),
       ],
       tasks: { open: counts.openTasks, done: counts.doneTasks, overdue: counts.overdueTasks, today: counts.todayTasks },
       memos: { total: memoTotal, pinned: pinnedMemos },
@@ -2586,14 +2717,21 @@ export function createLocalApi({
   // 兼容旧备份的导入逻辑：旧备份可直接导入，按主键忽略重复记录并合并设置。
   function doImport(payload) {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) throw httpError(400, '备份文件格式错误');
-    if (!Array.isArray(payload.tasks) && !Array.isArray(payload.memos)) {
+    if (!Array.isArray(payload.tasks) && !Array.isArray(payload.memos) && !Array.isArray(payload.goals)) {
       throw httpError(400, '备份文件中没有可导入的数据');
     }
+    const converted = convertLegacyCollections({
+      tasks: arrayOf(payload, 'tasks'),
+      goals: arrayOf(payload, 'goals'),
+      subtasks: arrayOf(payload, 'subtasks'),
+      memos: arrayOf(payload, 'memos'),
+    });
+    const data = { ...payload, tasks: converted.tasks, memos: converted.memos };
     const nowStr = nowIso();
     const projectIds = new Set();
-    const goalIds = new Set();
     const taskIds = new Set();
     const dailyRanges = new Map();
+    const pendingParents = new Map();
     let importedSettings = null;
 
     // 清空（与服务端 DELETE 顺序一致；settings 表不清空）
@@ -2622,37 +2760,7 @@ export function createLocalApi({
       });
     }
 
-    for (const item of arrayOf(payload, 'goals')) {
-      const title = asText(item?.title, { max: 300 }).trim();
-      if (!title) continue;
-      const id = asInt(item?.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
-      if (!id || goalIds.has(id)) continue;
-      goalIds.add(id);
-      const projectId = asInt(item?.projectId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
-      const status = item?.status === 'done' ? 'done' : 'open';
-      const createdAt = isoOrNull(item?.createdAt) || nowStr;
-      const updatedAt = isoOrNull(item?.updatedAt) || createdAt;
-      state.goals.push({
-        id,
-        projectId: projectIds.has(projectId) ? projectId : null,
-        parentId: null,
-        title,
-        notes: asText(item?.notes, { max: 20000 }),
-        status,
-        completedAt: status === 'done' ? isoOrNull(item?.completedAt) || updatedAt : null,
-        createdAt,
-        updatedAt,
-      });
-    }
-    for (const item of arrayOf(payload, 'goals')) {
-      const id = asInt(item?.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
-      const parentId = asInt(item?.parentId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
-      if (!id || !parentId || parentId === id || !goalIds.has(parentId)) continue;
-      const goal = state.goals.find((row) => row.id === id);
-      if (goal) goal.parentId = parentId;
-    }
-
-    for (const item of arrayOf(payload, 'tasks')) {
+    for (const item of arrayOf(data, 'tasks')) {
       const title = asText(item?.title, { max: 300 }).trim();
       if (!title) continue;
       const id = asInt(item?.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
@@ -2665,9 +2773,12 @@ export function createLocalApi({
       const dueDate = DATE_RE.test(String(item?.dueDate || '')) ? item.dueDate : null;
       const startDate = DATE_RE.test(String(item?.startDate || '')) ? item.startDate : createdAt.slice(0, 10);
       const finalStartDate = dueDate && startDate > dueDate ? dueDate : startDate;
+      const rawParentId = asInt(item?.parentId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 }) || null;
+      if (rawParentId && rawParentId !== id) pendingParents.set(id, rawParentId);
       state.tasks.push({
         id,
         projectId: projectIds.has(projectId) ? projectId : null,
+        parentId: null,
         title,
         notes: asText(item?.notes, { max: 20000 }),
         priority: asInt(item?.priority, { min: 0, max: 3, fallback: 0 }),
@@ -2682,12 +2793,24 @@ export function createLocalApi({
       });
       if (type === 'daily') dailyRanges.set(id, { startDate: finalStartDate, dueDate });
     }
+    // 恢复两级目标关系：父目标必须存在且只能是根目标（parentId 为空）。
+    for (const [childId, rawParentId] of pendingParents) {
+      const child = state.tasks.find((row) => row.id === childId);
+      const parent = state.tasks.find((row) => row.id === rawParentId);
+      if (!child || !parent || parent.parentId != null) continue;
+      child.parentId = parent.id;
+      child.taskType = 'single';
+      child.startDate = null;
+      child.dueDate = null;
+      if (child.projectId !== parent.projectId) child.projectId = parent.projectId;
+      dailyRanges.delete(childId);
+    }
 
     // checkins：INSERT OR IGNORE（忽略重复主键与重复 task_id+date）
     {
       const used = new Set();
       const pairs = new Set();
-      for (const item of arrayOf(payload, 'checkins')) {
+      for (const item of arrayOf(data, 'checkins')) {
         const taskId = asInt(item?.taskId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
         const range = dailyRanges.get(taskId);
         const date = DATE_RE.test(String(item?.date || '')) ? item.date : null;
@@ -2708,23 +2831,7 @@ export function createLocalApi({
 
     {
       const used = new Set();
-      for (const item of arrayOf(payload, 'subtasks')) {
-        const taskId = asInt(item?.taskId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
-        const title = asText(item?.title, { max: 300 }).trim();
-        if (!taskIds.has(taskId) || !title) continue;
-        state.subtasks.push({
-          id: allocAuto(used, item?.id),
-          taskId,
-          title,
-          done: Boolean(item?.done),
-          createdAt: isoOrNull(item?.createdAt) || nowStr,
-        });
-      }
-    }
-
-    {
-      const used = new Set();
-      for (const item of arrayOf(payload, 'timeEntries')) {
+      for (const item of arrayOf(data, 'timeEntries')) {
         const taskId = asInt(item?.taskId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
         if (!taskIds.has(taskId)) continue;
         state.timeEntries.push({
@@ -2739,7 +2846,7 @@ export function createLocalApi({
 
     {
       const used = new Set();
-      for (const item of arrayOf(payload, 'memos')) {
+      for (const item of arrayOf(data, 'memos')) {
         const content = asText(item?.content, { max: 50000 }).trim();
         const attachments = sanitizeAttachments(item?.attachments);
         if (!content && !attachments.length) continue;
@@ -2763,7 +2870,7 @@ export function createLocalApi({
           archived: Boolean(item?.archived),
           checkinTaskId: linked ? link.checkinTaskId : null,
           checkinDate: linked ? link.checkinDate : null,
-          goalId: goalIds.has(rawGoalId) ? rawGoalId : null,
+          goalId: taskIds.has(rawGoalId) ? rawGoalId : null,
           createdAt: minuteIso(item?.createdAt) || minuteIso(nowStr),
           updatedAt: minuteIso(item?.updatedAt) || minuteIso(item?.createdAt) || minuteIso(nowStr),
         });
@@ -2772,7 +2879,7 @@ export function createLocalApi({
 
     {
       const used = new Set();
-      for (const item of arrayOf(payload, 'sessions')) {
+      for (const item of arrayOf(data, 'sessions')) {
         const mode = MODES.includes(item?.mode) ? item.mode : 'focus';
         const taskId = asInt(item?.taskId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
         state.sessions.push({
@@ -2787,6 +2894,7 @@ export function createLocalApi({
       }
     }
 
+    cleanupSyncRelations(false);
     if (payload.settings && typeof payload.settings === 'object' && !Array.isArray(payload.settings)) {
       importedSettings = payload.settings;
     }
@@ -2834,27 +2942,33 @@ export function createLocalApi({
     if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
       throw httpError(400, '备份数据格式错误');
     }
-    const source = payload.snapshot && typeof payload.snapshot === 'object' ? payload.snapshot : payload;
+    const rawSource = payload.snapshot && typeof payload.snapshot === 'object' ? payload.snapshot : payload;
     if (
-      !Array.isArray(source.projects) &&
-      !Array.isArray(source.tasks) &&
-      !Array.isArray(source.memos) &&
-      !Array.isArray(source.sessions)
+      !Array.isArray(rawSource.projects) &&
+      !Array.isArray(rawSource.tasks) &&
+      !Array.isArray(rawSource.goals) &&
+      !Array.isArray(rawSource.memos) &&
+      !Array.isArray(rawSource.sessions)
     ) {
       throw httpError(400, '备份数据中没有可恢复的记录');
     }
+    const converted = convertLegacyCollections({
+      tasks: arrayOf(rawSource, 'tasks'),
+      goals: arrayOf(rawSource, 'goals'),
+      subtasks: arrayOf(rawSource, 'subtasks'),
+      memos: arrayOf(rawSource, 'memos'),
+    });
+    const source = { ...rawSource, tasks: converted.tasks, memos: converted.memos, goals: [], subtasks: [] };
     const nowStr = nowIso();
     const projectIds = new Set(state.projects.map((item) => item.id));
-    const goalIds = new Set(state.goals.map((item) => item.id));
     const taskIds = new Set(state.tasks.map((item) => item.id));
     const checkinIds = new Set(state.checkins.map((item) => item.id));
-    const subtaskIds = new Set(state.subtasks.map((item) => item.id));
     const timeEntryIds = new Set(state.timeEntries.map((item) => item.id));
     const memoIds = new Set(state.memos.map((item) => item.id));
     const sessionIds = new Set(state.sessions.map((item) => item.id));
     const projectMap = new Map();
-    const goalMap = new Map();
     const taskMap = new Map();
+    const pendingParents = [];
     let added = 0;
     let updated = 0;
 
@@ -2884,83 +2998,6 @@ export function createLocalApi({
       added += 1;
     }
 
-    for (const item of arrayOf(source, 'goals')) {
-      const incomingId = asInt(item?.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
-      const title = asText(item?.title, { max: 300 }).trim();
-      if (!incomingId || !title) continue;
-      const createdAt = isoOrNull(item?.createdAt) || nowStr;
-      const updatedAt = isoOrNull(item?.updatedAt) || createdAt;
-      const rawProjectId = asInt(item?.projectId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
-      const projectId = projectMap.has(rawProjectId)
-        ? projectMap.get(rawProjectId)
-        : state.projects.some((row) => row.id === rawProjectId)
-          ? rawProjectId
-          : null;
-      const status = item?.status === 'done' ? 'done' : 'open';
-      const fields = {
-        projectId,
-        parentId: null,
-        title,
-        notes: asText(item?.notes, { max: 20000 }),
-        status,
-        completedAt: status === 'done' ? isoOrNull(item?.completedAt) || updatedAt : null,
-        createdAt,
-        updatedAt,
-      };
-      const existing = state.goals.find((row) => row.id === incomingId);
-      if (existing && existing.createdAt === createdAt) {
-        if (updatedAt > existing.updatedAt) {
-          Object.assign(existing, fields);
-          updated += 1;
-        }
-        goalMap.set(incomingId, existing.id);
-        continue;
-      }
-      const same = state.goals.find((row) => row.createdAt === createdAt && row.title === title);
-      if (same) {
-        if (updatedAt > same.updatedAt) {
-          Object.assign(same, fields);
-          updated += 1;
-        }
-        goalMap.set(incomingId, same.id);
-        continue;
-      }
-      const id = allocateId(goalIds, incomingId);
-      state.goals.push({ id, ...fields });
-      goalMap.set(incomingId, id);
-      added += 1;
-    }
-    for (const item of arrayOf(source, 'goals')) {
-      const incomingId = asInt(item?.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
-      const incomingParentId = asInt(item?.parentId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
-      if (!incomingId || !incomingParentId) continue;
-      const id = goalMap.get(incomingId);
-      const parentId = goalMap.get(incomingParentId);
-      if (!id || !parentId || id === parentId) continue;
-      const goal = state.goals.find((row) => row.id === id);
-      const parent = state.goals.find((row) => row.id === parentId);
-      if (!goal || !parent) continue;
-      // 避免恢复的数据形成环。
-      let cursor = parent;
-      let cyclic = false;
-      const seen = new Set([goal.id]);
-      while (cursor) {
-        if (seen.has(cursor.id)) {
-          cyclic = true;
-          break;
-        }
-        seen.add(cursor.id);
-        cursor = cursor.parentId != null ? state.goals.find((row) => row.id === cursor.parentId) : null;
-      }
-      if (cyclic) continue;
-      goal.parentId = parentId;
-      if (parent.projectId !== goal.projectId) {
-        goal.projectId = parent.projectId;
-        goal.updatedAt = nowStr;
-      }
-      updated += 1;
-    }
-
     for (const item of arrayOf(source, 'tasks')) {
       const incomingId = asInt(item?.id, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
       const title = asText(item?.title, { max: 300 }).trim();
@@ -2980,6 +3017,7 @@ export function createLocalApi({
       const finalStartDate = dueDate && startDate > dueDate ? dueDate : startDate;
       const fields = {
         projectId,
+        parentId: null,
         title,
         notes: asText(item?.notes, { max: 20000 }),
         priority: asInt(item?.priority, { min: 0, max: 3, fallback: 0 }),
@@ -2993,28 +3031,51 @@ export function createLocalApi({
         updatedAt,
       };
 
+      let mappedId = 0;
       const existing = state.tasks.find((row) => row.id === incomingId);
       if (existing && existing.createdAt === createdAt) {
         if (updatedAt > existing.updatedAt) {
           Object.assign(existing, fields);
           updated += 1;
         }
+        mappedId = existing.id;
         taskMap.set(incomingId, existing.id);
-        continue;
-      }
-      const same = state.tasks.find((row) => row.createdAt === createdAt && row.title === title);
-      if (same) {
-        if (updatedAt > same.updatedAt) {
-          Object.assign(same, fields);
-          updated += 1;
+      } else {
+        const same = state.tasks.find((row) => row.createdAt === createdAt && row.title === title);
+        if (same) {
+          if (updatedAt > same.updatedAt) {
+            Object.assign(same, fields);
+            updated += 1;
+          }
+          mappedId = same.id;
+          taskMap.set(incomingId, same.id);
+        } else {
+          const id = allocateId(taskIds, incomingId);
+          state.tasks.push({ id, ...fields });
+          mappedId = id;
+          taskMap.set(incomingId, id);
+          added += 1;
         }
-        taskMap.set(incomingId, same.id);
-        continue;
       }
-      const id = allocateId(taskIds, incomingId);
-      state.tasks.push({ id, ...fields });
-      taskMap.set(incomingId, id);
-      added += 1;
+      const rawParentId = asInt(item?.parentId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
+      if (mappedId && rawParentId && rawParentId !== incomingId) {
+        pendingParents.push({ childId: mappedId, rawParentId });
+      }
+    }
+    for (const { childId, rawParentId } of pendingParents) {
+      const child = state.tasks.find((row) => row.id === childId);
+      if (!child) continue;
+      const parentMappedId =
+        taskMap.get(rawParentId) ||
+        (state.tasks.some((row) => row.id === rawParentId) ? rawParentId : 0);
+      if (!parentMappedId || parentMappedId === childId) continue;
+      const parent = state.tasks.find((row) => row.id === parentMappedId);
+      if (!parent || parent.parentId != null) continue;
+      child.parentId = parent.id;
+      child.taskType = 'single';
+      child.startDate = null;
+      child.dueDate = null;
+      if (child.projectId !== parent.projectId) child.projectId = parent.projectId;
     }
 
     for (const item of arrayOf(source, 'checkins')) {
@@ -3025,27 +3086,6 @@ export function createLocalApi({
       if (state.checkins.some((row) => row.taskId === taskId && row.date === date)) continue;
       const id = allocateId(checkinIds, item?.id);
       state.checkins.push({ id, taskId, date, createdAt: isoOrNull(item?.createdAt) || nowStr });
-      added += 1;
-    }
-
-    for (const item of arrayOf(source, 'subtasks')) {
-      const incomingTaskId = asInt(item?.taskId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
-      const taskId = taskMap.get(incomingTaskId) || (state.tasks.some((row) => row.id === incomingTaskId) ? incomingTaskId : 0);
-      const title = asText(item?.title, { max: 300 }).trim();
-      if (!taskId || !title) continue;
-      const createdAt = isoOrNull(item?.createdAt) || nowStr;
-      const same = state.subtasks.find(
-        (row) => row.taskId === taskId && row.title === title && row.createdAt === createdAt
-      );
-      if (same) {
-        if (item?.done && !same.done) {
-          same.done = true;
-          updated += 1;
-        }
-        continue;
-      }
-      const id = allocateId(subtaskIds, item?.id);
-      state.subtasks.push({ id, taskId, title, done: Boolean(item?.done), createdAt });
       added += 1;
     }
 
@@ -3089,7 +3129,7 @@ export function createLocalApi({
         isDateInTaskRange(linkedTask, link.checkinDate);
       const rawGoalId = asInt(item?.goalId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 });
       const goalId = rawGoalId
-        ? goalMap.get(rawGoalId) || (state.goals.some((row) => row.id === rawGoalId) ? rawGoalId : null)
+        ? taskMap.get(rawGoalId) || (state.tasks.some((row) => row.id === rawGoalId) ? rawGoalId : null)
         : null;
       const fields = {
         content,
@@ -3296,6 +3336,19 @@ export function createLocalApi({
       const title = asText(copy.title, { max: 300 }).trim();
       if (!title) return null;
       copy.title = title;
+      copy.notes = asText(copy.notes, { max: 20000 });
+      copy.projectId = asInt(copy.projectId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 }) || null;
+      copy.parentId = asInt(copy.parentId, { min: 1, max: Number.MAX_SAFE_INTEGER, fallback: 0 }) || null;
+      if (copy.parentId === copy.id) copy.parentId = null;
+      copy.priority = asInt(copy.priority, { min: 0, max: 3, fallback: 0 });
+      copy.status = copy.status === 'done' ? 'done' : 'open';
+      copy.taskType = copy.taskType === 'daily' ? 'daily' : 'single';
+      copy.startDate = DATE_RE.test(String(copy.startDate || '')) ? copy.startDate : null;
+      copy.dueDate = DATE_RE.test(String(copy.dueDate || '')) ? copy.dueDate : null;
+      copy.estimateMinutes = asInt(copy.estimateMinutes, { min: 0, max: 100000, fallback: 0 });
+      copy.completedAt = copy.status === 'done' && copy.taskType === 'single'
+        ? isoOrNull(copy.completedAt) || isoOrNull(copy.updatedAt) || nowIso()
+        : null;
       copy.createdAt = isoOrNull(copy.createdAt) || nowIso();
       copy.updatedAt = isoOrNull(copy.updatedAt) || copy.createdAt;
       return copy;
@@ -3369,17 +3422,30 @@ export function createLocalApi({
   }
 
   function adoptSyncState(incoming, source) {
-    const snapshot = incoming.snapshot && typeof incoming.snapshot === 'object' ? incoming.snapshot : {};
+    const rawSnapshot = incoming.snapshot && typeof incoming.snapshot === 'object' ? incoming.snapshot : {};
+    const converted = convertLegacyCollections({
+      tasks: arrayOf(rawSnapshot, 'tasks'),
+      goals: arrayOf(rawSnapshot, 'goals'),
+      subtasks: arrayOf(rawSnapshot, 'subtasks'),
+      memos: arrayOf(rawSnapshot, 'memos'),
+    });
+    const snapshot = {
+      ...rawSnapshot,
+      tasks: converted.tasks,
+      memos: converted.memos,
+      goals: [],
+      subtasks: [],
+    };
     const next = {};
     for (const key of SYNC_COLLECTIONS) {
       const rows = Array.isArray(snapshot[key]) ? snapshot[key] : [];
       next[key] = rows.map((row) => normalizedSyncRecord(key, row)).filter(Boolean);
     }
     state.projects = next.projects;
-    state.goals = next.goals;
+    state.goals = [];
     state.tasks = next.tasks;
     state.checkins = next.checkins;
-    state.subtasks = next.subtasks;
+    state.subtasks = [];
     state.timeEntries = next.timeEntries;
     state.memos = next.memos;
     state.sessions = next.sessions;
@@ -3388,6 +3454,9 @@ export function createLocalApi({
       SETTINGS_DEFAULTS
     );
     state.sync.deleted = normalizeDeleted(incoming.deleted);
+    const at = nowIso();
+    for (const id of converted.goalIds) markDeleted('goals', id, at);
+    for (const id of converted.subtaskIds) markDeleted('subtasks', id, at);
     state.sync.settingsUpdatedAt =
       typeof incoming.settingsUpdatedAt === 'string' ? incoming.settingsUpdatedAt : nowIso();
     state.sync.pristine = !hasSnapshotRecords(snapshot);
@@ -3416,57 +3485,53 @@ export function createLocalApi({
 
   function cleanupSyncRelations(markOrphans = true) {
     const projectIds = new Set(state.projects.map((row) => row.id));
-    const taskIds = new Set(state.tasks.map((row) => row.id));
-    const goalIds = new Set(state.goals.map((row) => row.id));
     const touchedAt = nowIso();
     for (const task of state.tasks) {
       if (task.projectId != null && !projectIds.has(task.projectId)) {
         task.projectId = null;
         task.updatedAt = touchedAt;
       }
+      if (task.parentId === undefined) task.parentId = null;
     }
-    // 目标树：修复孤立的父目标、断开成环的父子关系，并让子目标跟随父目标项目。
-    let changed = true;
-    let guard = 0;
-    const maxGuard = state.goals.length + 2;
-    while (changed && guard < maxGuard) {
-      changed = false;
-      guard += 1;
-      for (const goal of state.goals) {
-        if (goal.projectId != null && !projectIds.has(goal.projectId)) {
-          goal.projectId = null;
-          goal.updatedAt = touchedAt;
+    // 两级层级修复：父目标必须存在且为一级目标；子目标跟随父目标所属项目。
+    for (let guard = 0; guard < state.tasks.length + 2; guard += 1) {
+      const byId = new Map(state.tasks.map((row) => [row.id, row]));
+      let changed = false;
+      for (const task of state.tasks) {
+        if (task.parentId == null) continue;
+        let nextParent = byId.get(task.parentId) || null;
+        if (nextParent && nextParent.id === task.id) nextParent = null;
+        const seen = new Set([task.id]);
+        while (nextParent && nextParent.parentId != null) {
+          if (seen.has(nextParent.id)) {
+            nextParent = null;
+            break;
+          }
+          seen.add(nextParent.id);
+          const grand = byId.get(nextParent.parentId) || null;
+          nextParent = grand && grand.id !== task.id && !seen.has(grand.id) ? grand : null;
+        }
+        const nextParentId = nextParent ? nextParent.id : null;
+        if (nextParentId !== task.parentId) {
+          task.parentId = nextParentId;
+          task.updatedAt = touchedAt;
           changed = true;
         }
-        if (goal.parentId != null && (!goalIds.has(goal.parentId) || goal.parentId === goal.id)) {
-          goal.parentId = null;
-          goal.updatedAt = touchedAt;
+        if (nextParent && task.projectId !== nextParent.projectId) {
+          task.projectId = nextParent.projectId;
+          task.updatedAt = touchedAt;
           changed = true;
         }
-        const parent = goal.parentId != null ? state.goals.find((row) => row.id === goal.parentId) : null;
-        if (parent && parent.projectId !== goal.projectId) {
-          goal.projectId = parent.projectId;
-          goal.updatedAt = touchedAt;
+        if (nextParent && task.taskType === 'daily') {
+          task.taskType = 'single';
+          task.dueDate = null;
+          task.updatedAt = touchedAt;
           changed = true;
         }
       }
+      if (!changed) break;
     }
-    // 仍然成环的分支：从环中任选一个节点断开父链接。
-    for (const goal of state.goals) {
-      const seen = new Set([goal.id]);
-      let cursor = goal;
-      while (cursor && cursor.parentId != null) {
-        const parent = state.goals.find((row) => row.id === cursor.parentId);
-        if (!parent) break;
-        if (seen.has(parent.id)) {
-          cursor.parentId = null;
-          cursor.updatedAt = touchedAt;
-          break;
-        }
-        seen.add(parent.id);
-        cursor = parent;
-      }
-    }
+    const taskIds = new Set(state.tasks.map((row) => row.id));
     for (const session of state.sessions) {
       if (session.taskId != null && !taskIds.has(session.taskId)) {
         session.taskId = null;
@@ -3479,7 +3544,7 @@ export function createLocalApi({
         memo.checkinDate = null;
         memo.updatedAt = touchedAt;
       }
-      if (memo.goalId != null && !goalIds.has(memo.goalId)) {
+      if (memo.goalId != null && !taskIds.has(memo.goalId)) {
         memo.goalId = null;
         memo.updatedAt = touchedAt;
       }
@@ -3487,11 +3552,8 @@ export function createLocalApi({
     for (const key of ['checkins', 'subtasks', 'timeEntries']) {
       const keep = [];
       for (const row of state[key]) {
-        if (taskIds.has(row.taskId)) {
-          keep.push(row);
-        } else if (markOrphans) {
-          markDeleted(key, row.id);
-        }
+        if (taskIds.has(row.taskId)) keep.push(row);
+        else if (markOrphans) markDeleted(key, row.id);
       }
       state[key] = keep;
     }
@@ -3588,8 +3650,23 @@ export function createLocalApi({
     if (!incoming || typeof incoming !== 'object' || Array.isArray(incoming)) {
       throw httpError(400, '同步数据格式错误');
     }
-    const snapshot =
-      incoming.snapshot && typeof incoming.snapshot === 'object' ? incoming.snapshot : incoming;
+    ensureSyncMeta();
+    migrateLegacyState();
+    const incomingHasSnapshot = Boolean(incoming.snapshot && typeof incoming.snapshot === 'object');
+    const rawSnapshot = incomingHasSnapshot ? incoming.snapshot : incoming;
+    const converted = convertLegacyCollections({
+      tasks: arrayOf(rawSnapshot, 'tasks'),
+      goals: arrayOf(rawSnapshot, 'goals'),
+      subtasks: arrayOf(rawSnapshot, 'subtasks'),
+      memos: arrayOf(rawSnapshot, 'memos'),
+    });
+    const snapshot = {
+      ...rawSnapshot,
+      tasks: converted.tasks,
+      memos: converted.memos,
+      goals: [],
+      subtasks: [],
+    };
     if (
       !Array.isArray(snapshot.projects) &&
       !Array.isArray(snapshot.tasks) &&
@@ -3598,15 +3675,41 @@ export function createLocalApi({
     ) {
       throw httpError(400, '同步数据中没有可合并的记录');
     }
+    const baseDeleted =
+      incoming.deleted && typeof incoming.deleted === 'object' && !Array.isArray(incoming.deleted)
+        ? incoming.deleted
+        : {};
+    let effectiveDeleted = baseDeleted;
+    if (converted.goalIds.length || converted.subtaskIds.length) {
+      const at = nowIso();
+      const extra = { ...baseDeleted };
+      if (converted.goalIds.length) {
+        extra.goals = { ...(extra.goals && typeof extra.goals === 'object' ? extra.goals : {}) };
+        for (const id of converted.goalIds) {
+          const key = String(id);
+          if (!extra.goals[key] || extra.goals[key] < at) extra.goals[key] = at;
+        }
+      }
+      if (converted.subtaskIds.length) {
+        extra.subtasks = { ...(extra.subtasks && typeof extra.subtasks === 'object' ? extra.subtasks : {}) };
+        for (const id of converted.subtaskIds) {
+          const key = String(id);
+          if (!extra.subtasks[key] || extra.subtasks[key] < at) extra.subtasks[key] = at;
+        }
+      }
+      effectiveDeleted = extra;
+    }
+    const normalizedIncoming = incomingHasSnapshot
+      ? { ...incoming, snapshot, deleted: effectiveDeleted }
+      : { ...incoming, ...snapshot, snapshot, deleted: effectiveDeleted };
 
-    ensureSyncMeta();
     // 首次安装的设备遇到已有的云端同步文件时，整体采用云端数据，
     // 避免本机示例项目被当成新记录合并进去。
     if (state.sync.pristine) {
-      return adoptSyncState(incoming, 'remote');
+      return adoptSyncState(normalizedIncoming, 'remote');
     }
 
-    const remoteDeleted = normalizeDeleted(incoming.deleted);
+    const remoteDeleted = normalizeDeleted(effectiveDeleted);
     let added = 0;
     let updated = 0;
     let deleted = 0;
